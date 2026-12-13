@@ -1,9 +1,11 @@
 name: Publish
 
 # Manual release: runs the full CI workflow on main first, publishes to npm only if it passes,
-# then records the version commit, tag and GitHub release. Dispatch from main only.
-# npm publishing uses Trusted Publishing (OIDC): no stored npm token to expire. The trusted
-# publisher on npmjs.com is bound to this exact workflow file name (publish.yml).
+# then tags the tested commit and creates the GitHub release. Dispatch from main only.
+# No stored credentials: npm Trusted Publishing (OIDC, bound on npmjs.com to this exact file name,
+# publish.yml) and the workflow's own GITHUB_TOKEN. The next version is computed from the latest
+# one on npm, so nothing is pushed back to main (main's package.json version is not the release
+# number; npm and the git tag are).
 on:
   workflow_dispatch:
     inputs:
@@ -44,7 +46,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
-          token: ${{ secrets.ADMIN_PAT }}
 
       - uses: actions/setup-node@v6
         with:
@@ -54,19 +55,11 @@ jobs:
 
       - run: npm ci
 
-      - name: Verify the release token can push to main (fail fast)
-        run: |
-          perm=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions.admin')
-          if [ "$perm" != "true" ]; then
-            echo "::error::ADMIN_PAT is missing, expired or not an admin token. Replace the ADMIN_PAT secret."
-            exit 1
-          fi
-        env:
-          GH_TOKEN: ${{ secrets.ADMIN_PAT }}
-
       - name: Bump version
         id: bump
         run: |
+          LATEST=$(npm view "$(node -p "require('./package.json').name")" version)
+          npm version "$LATEST" --no-git-tag-version --allow-same-version
           npm version "$VERSION_TYPE" --no-git-tag-version
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
         env:
@@ -79,16 +72,11 @@ jobs:
         run:
           npm publish --access public ${{ inputs.dry_run && '--dry-run' || '' }}
 
-      - name: Record version commit, tag and release
+      - name: Tag the tested commit and create the GitHub release
         if: ${{ !inputs.dry_run }}
-        run: |
-          git config user.name "Mikl Wolfe"
-          git config user.email "wolfemikl@gmail.com"
-          git add package.json package-lock.json
-          git commit -m "v${VERSION}"
-          git tag "v${VERSION}"
-          git push origin HEAD:main "v${VERSION}"
-          gh release create "v${VERSION}" --title "v${VERSION}" --generate-notes
+        run:
+          gh release create "v${VERSION}" --target "$GITHUB_SHA" --title
+          "v${VERSION}" --generate-notes
         env:
           VERSION: ${{ steps.bump.outputs.version }}
-          GH_TOKEN: ${{ secrets.ADMIN_PAT }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

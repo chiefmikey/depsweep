@@ -46,13 +46,12 @@
     "prepare": "husky"
   },
   "lint-staged": {
-    "*.{js,jsx,ts,tsx,mjs,cjs,vue,svelte}": [
+    "src/**/*.ts": [
       "eslint --fix --no-error-on-unmatched-pattern",
       "prettier --write"
     ],
-    "*.{json,md,yaml,yml}": [
-      "prettier --write"
-    ]
+    "!(src)/**/*.{js,jsx,ts,tsx,mjs,cjs}": ["prettier --write"],
+    "*.{json,md,yaml,yml}": ["prettier --write"]
   },
   "keywords": [
     "dependencies",
@@ -121,12 +120,7 @@
     "ts-node": "^10.9.2",
     "typescript": "^5.9.2"
   },
-  "files": [
-    "dist/**/*",
-    "README.md",
-    "LICENSE",
-    "package.json"
-  ],
+  "files": ["dist/**/*", "README.md", "LICENSE", "package.json"],
   "publishConfig": {
     "access": "public"
   },

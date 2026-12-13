@@ -1,121 +1,83 @@
 name: Publish
 
+# Manual release: runs the full CI workflow on main first, publishes to npm only if it passes,
+# then records the version commit, tag and GitHub release. Dispatch from main only.
 on:
   workflow_dispatch:
     inputs:
-      branch:
-        description: 'Branch to publish from'
-        required: true
-        default: 'main'
-        type: string
       version_type:
         description: 'Version bump type'
         required: true
+        default: 'patch'
         type: choice
         options:
           - patch
           - minor
           - major
-        default: 'patch'
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    uses: ./.github/workflows/test.yml
+  ci:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: test
+    name: publish
+    needs: ci
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
-      packages: write
-
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.inputs.branch }}
-          fetch-depth: 0
+          ref: ${{ github.sha }}
           token: ${{ secrets.ADMIN_PAT }}
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-          cache: 'npm'
+          cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
 
-      - name: Configure Git
+      - name: Verify npm auth (fail fast on a dead NPM_TOKEN)
         run: |
-          git config --local user.email "wolfemikl@gmail.com"
-          git config --local user.name "Mikl Wolfe"
-          git remote set-url origin https://x-access-token:${{ secrets.ADMIN_PAT }}@github.com/${{ github.repository }}
-
-      - name: Bump version
-        id: bump_version
-        run: |
-          CURRENT_VERSION=$(node -p "require('./package.json').version")
-          echo "Current version: $CURRENT_VERSION"
-          npm version ${{ github.event.inputs.version_type }} --no-git-tag-version
-          NEW_VERSION=$(node -p "require('./package.json').version")
-          echo "New version: $NEW_VERSION"
-          echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
-
-      - name: Build
-        run: npm run build
-
-      - name: Commit version changes
-        if: success()
-        run: |
-          git add package.json package-lock.json
-          git commit -m "v${{ steps.bump_version.outputs.new_version }}"
-
-      - name: Push Git Changes
-        if: success()
-        env:
-          GITHUB_TOKEN: ${{ secrets.ADMIN_PAT }}
-        run: |
-          git push origin HEAD:${{ github.event.inputs.branch }}
-          git push --tags
-
-      - name: Create GitHub Release
-        if: success()
-        env:
-          GITHUB_TOKEN: ${{ secrets.ADMIN_PAT }}
-        run: |
-          gh release create v${{ steps.bump_version.outputs.new_version }} \
-            --title "v${{ steps.bump_version.outputs.new_version }}" \
-            --generate-notes
-
-      - name: Publish to NPM
-        id: npm_publish
+          if ! npm whoami; then
+            echo "::error::NPM_TOKEN is expired or invalid. Rotate the npm token and update the NPM_TOKEN secret."
+            exit 1
+          fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public
 
-      - name: Notify on success
-        if: success()
+      - name: Bump version
+        id: bump
         run: |
-          echo "Successfully published version ${{ steps.bump_version.outputs.new_version }}"
-          echo "- NPM package: https://www.npmjs.com/package/depsweep"
-          echo "- GitHub release: https://github.com/${{ github.repository }}/releases/tag/v${{ steps.bump_version.outputs.new_version }}"
-
-      - name: Rollback on failure
-        if: failure()
+          npm version "$VERSION_TYPE" --no-git-tag-version
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
         env:
-          GITHUB_TOKEN: ${{ secrets.ADMIN_PAT }}
+          VERSION_TYPE: ${{ inputs.version_type }}
+
+      - run: npm run build
+
+      # Publish first: if npm rejects it, nothing has been pushed and there is nothing to roll back.
+      - name: Publish to npm
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Record version commit, tag and release
         run: |
-          echo "::error::Deployment failed, attempting rollback..."
-
-          # Remove local tag
-          git tag -d v${{ steps.bump_version.outputs.new_version }} || true
-
-          # Remove remote tag if it was pushed
-          git push --delete origin v${{ steps.bump_version.outputs.new_version }} || true
-
-          # Reset local changes
-          git reset --hard HEAD^
-          git push origin HEAD:${{ github.event.inputs.branch }} || true
-
-          echo "::error::Rollback complete. Please check the repository state."
+          git config user.name "Mikl Wolfe"
+          git config user.email "wolfemikl@gmail.com"
+          git add package.json package-lock.json
+          git commit -m "v${VERSION}"
+          git tag "v${VERSION}"
+          git push origin HEAD:main "v${VERSION}"
+          gh release create "v${VERSION}" --title "v${VERSION}" --generate-notes
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+          GH_TOKEN: ${{ secrets.ADMIN_PAT }}

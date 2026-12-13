@@ -50,7 +50,9 @@
       "eslint --fix --no-error-on-unmatched-pattern",
       "prettier --write"
     ],
-    "*.{json,md,yaml,yml}": ["prettier --write"]
+    "*.{json,md,yaml,yml}": [
+      "prettier --write"
+    ]
   },
   "keywords": [
     "dependencies",
@@ -119,8 +121,17 @@
     "ts-node": "^10.9.2",
     "typescript": "^5.9.2"
   },
-  "files": ["dist/**/*", "README.md", "LICENSE", "package.json"],
+  "files": [
+    "dist/**/*",
+    "README.md",
+    "LICENSE",
+    "package.json"
+  ],
   "publishConfig": {
     "access": "public"
+  },
+  "overrides": {
+    "glob": "^15.0.3",
+    "minimatch": "^11.0.13"
   }
 }

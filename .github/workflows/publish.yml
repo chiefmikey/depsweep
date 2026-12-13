@@ -2,6 +2,8 @@ name: Publish
 
 # Manual release: runs the full CI workflow on main first, publishes to npm only if it passes,
 # then records the version commit, tag and GitHub release. Dispatch from main only.
+# npm publishing uses Trusted Publishing (OIDC): no stored npm token to expire. The trusted
+# publisher on npmjs.com is bound to this exact workflow file name (publish.yml).
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +16,13 @@ on:
           - patch
           - minor
           - major
+      dry_run:
+        description:
+          'Dry run: run CI, check credentials, npm publish --dry-run; push
+          nothing'
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -30,6 +39,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,14 +54,15 @@ jobs:
 
       - run: npm ci
 
-      - name: Verify npm auth (fail fast on a dead NPM_TOKEN)
+      - name: Verify the release token can push to main (fail fast)
         run: |
-          if ! npm whoami; then
-            echo "::error::NPM_TOKEN is expired or invalid. Rotate the npm token and update the NPM_TOKEN secret."
+          perm=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions.admin')
+          if [ "$perm" != "true" ]; then
+            echo "::error::ADMIN_PAT is missing, expired or not an admin token. Replace the ADMIN_PAT secret."
             exit 1
           fi
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ secrets.ADMIN_PAT }}
 
       - name: Bump version
         id: bump
@@ -65,11 +76,11 @@ jobs:
 
       # Publish first: if npm rejects it, nothing has been pushed and there is nothing to roll back.
       - name: Publish to npm
-        run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run:
+          npm publish --access public ${{ inputs.dry_run && '--dry-run' || '' }}
 
       - name: Record version commit, tag and release
+        if: ${{ !inputs.dry_run }}
         run: |
           git config user.name "Mikl Wolfe"
           git config user.email "wolfemikl@gmail.com"

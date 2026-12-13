@@ -1,10 +1,11 @@
 name: Auto-Merge
 
+# Dependabot PRs that are not a major-version bump get approved and set to auto-merge.
+# The merge itself waits for the required checks on main (test, quality), so a red PR never lands.
 on:
-  pull_request_target:
-    branches:
-      - main
-    types: [opened, synchronize]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: write
@@ -12,34 +13,27 @@ permissions:
 
 jobs:
   auto-merge:
+    name: auto-merge
     runs-on: ubuntu-latest
-    if: ${{ github.actor == 'dependabot[bot]' }}
+    if: github.actor == 'dependabot[bot]'
     steps:
-      - name: Check if major version update
-        id: check
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const prTitle = context.payload.pull_request.title;
-            const versionMatch = prTitle.match(/bump .* from ([0-9]+\.[0-9]+\.[0-9]+) to ([0-9]+\.[0-9]+\.[0-9]+)/);
-            if (versionMatch) {
-              const oldMajor = versionMatch[1].split('.')[0];
-              const newMajor = versionMatch[2].split('.')[0];
-              return oldMajor !== newMajor;
-            }
-            return false;
+      - name: Skip major version bumps
+        id: gate
+        run: |
+          if [[ "$PR_TITLE" =~ from\ ([0-9]+)\.[0-9.]+\ to\ ([0-9]+)\. && "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]]; then
+            echo "major=true" >> "$GITHUB_OUTPUT"
+            echo "Major bump, left for manual review: $PR_TITLE"
+          else
+            echo "major=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
 
-      - name: Approve PR
-        if: ${{ steps.check.outputs.result == 'false' }}
-        run: gh pr review "$PR_URL" --approve
+      - name: Approve and enable auto-merge
+        if: steps.gate.outputs.major == 'false'
+        run: |
+          gh pr review "$PR_URL" --approve
+          gh pr merge "$PR_URL" --auto --squash --delete-branch
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
-          GITHUB_TOKEN: ${{ secrets.ADMIN_PAT }}
-
-      - name: Enable auto-merge for Dependabot PRs
-        if: ${{ steps.check.outputs.result == 'false' }}
-        run: gh pr merge "$PR_URL" --auto --squash --delete-branch --subject "$COMMIT_MESSAGE"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COMMIT_MESSAGE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -97,7 +97,7 @@
     "isbinaryfile": "^5.0.7",
     "lru-cache": "^11.5.3",
     "node-fetch": "^3.3.2",
-    "ora": "^9.4.1",
+    "ora": "^10.0.0",
     "picomatch": "^4.0.7",
     "shell-escape": "^0.2.0",
     "tinyglobby": "^0.2.17",

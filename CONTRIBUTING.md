@@ -22,7 +22,7 @@ This project adheres to a code of conduct that we expect all contributors to fol
 
 ### Prerequisites
 
-- Node.js 18.0.0 or higher
+- Node.js 22.18.0 or higher
 - npm 9.0.0 or higher
 - Git
 - A GitHub account
@@ -30,6 +30,7 @@ This project adheres to a code of conduct that we expect all contributors to fol
 ### Development Setup
 
 1. **Fork the repository**
+
    ```bash
    # Fork on GitHub, then clone your fork
    git clone https://github.com/your-username/depsweep.git
@@ -37,16 +38,19 @@ This project adheres to a code of conduct that we expect all contributors to fol
    ```
 
 2. **Install dependencies**
+
    ```bash
    npm install
    ```
 
 3. **Build the project**
+
    ```bash
    npm run build
    ```
 
 4. **Run tests**
+
    ```bash
    npm test
    ```
@@ -79,6 +83,7 @@ We welcome various types of contributions:
 ### Development Workflow
 
 1. **Create a feature branch**
+
    ```bash
    git checkout -b feature/your-feature-name
    ```
@@ -89,6 +94,7 @@ We welcome various types of contributions:
    - Update documentation as needed
 
 3. **Test your changes**
+
    ```bash
    npm test
    npm run test:coverage
@@ -96,12 +102,14 @@ We welcome various types of contributions:
    ```
 
 4. **Commit your changes**
+
    ```bash
    git add .
    git commit -m "feat: add your feature description"
    ```
 
 5. **Push to your fork**
+
    ```bash
    git push origin feature/your-feature-name
    ```
@@ -165,7 +173,7 @@ When creating a pull request, please include:
  */
 export function calculateEnvironmentalImpact(
   diskSpace: number,
-  installTime: number
+  installTime: number,
 ): EnvironmentalImpact {
   // Implementation
 }
@@ -259,6 +267,7 @@ When making changes that affect documentation:
 ### Versioning
 
 We use [Semantic Versioning](https://semver.org/):
+
 - **MAJOR**: Breaking changes
 - **MINOR**: New features (backward compatible)
 - **PATCH**: Bug fixes (backward compatible)
@@ -277,16 +286,20 @@ We use [Semantic Versioning](https://semver.org/):
 ## [1.0.0] - 2024-01-01
 
 ### Added
+
 - New feature description
 - Another new feature
 
 ### Changed
+
 - Changed behavior description
 
 ### Fixed
+
 - Bug fix description
 
 ### Removed
+
 - Removed feature description
 ```
 
@@ -307,6 +320,7 @@ We use [Semantic Versioning](https://semver.org/):
 ## Recognition
 
 Contributors will be recognized in:
+
 - **CONTRIBUTORS.md** file
 - **Release notes** for significant contributions
 - **GitHub contributors** page
@@ -318,6 +332,3 @@ By contributing to DepSweep, you agree that your contributions will be licensed 
 ---
 
 Thank you for contributing to DepSweep! Your contributions help make the project better for everyone.
-
-
-

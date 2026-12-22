@@ -55,7 +55,7 @@ async function fetchWithRetry(
     if (attempt < maxRetries) {
       const delay = 2 ** attempt * retryDelayMs;
 
-      // eslint-disable-next-line no-await-in-loop, no-promise-executor-return, @typescript-eslint/strict-void-return -- intentional: sequential backoff via setTimeout side-effect
+      // eslint-disable-next-line no-await-in-loop, no-promise-executor-return -- intentional: sequential backoff via setTimeout side-effect
       await new Promise<void>((resolve) => setTimeout(resolve, delay));
     }
   }

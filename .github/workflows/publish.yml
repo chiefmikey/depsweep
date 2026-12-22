@@ -47,7 +47,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
@@ -66,6 +66,9 @@ jobs:
           VERSION_TYPE: ${{ inputs.version_type }}
 
       - run: npm run build
+
+      # Install the packed tarball as a user would, after the version bump, before anything is published.
+      - run: npm run smoke
 
       # Publish first: if npm rejects it, nothing has been pushed and there is nothing to roll back.
       - name: Publish to npm

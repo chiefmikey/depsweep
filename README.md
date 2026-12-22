@@ -27,6 +27,8 @@ DepSweep is a production-ready CLI tool that identifies unused dependencies in N
 npm install -g depsweep
 ```
 
+Requires Node.js 22.18.0 or newer.
+
 ### Basic Usage
 
 ```bash
@@ -43,12 +45,14 @@ depsweep --help
 ## Usage Examples
 
 ### Basic Analysis
+
 ```bash
 # Analyze current project
 depsweep --measure-impact --dry-run
 ```
 
 ### Advanced Configuration
+
 ```bash
 # Ignore specific directories
 depsweep --measure-impact --ignore "tests/**,docs/**" --dry-run
@@ -100,20 +104,26 @@ Total Environmental Impact
 ## Safety Features
 
 ### Protected Dependencies
+
 DepSweep automatically protects critical dependencies:
+
 - **Runtime Dependencies**: express, react, vue, angular
 - **Build Tools**: webpack, typescript, babel
 - **Testing Frameworks**: jest, mocha, cypress
 - **Code Quality**: eslint, prettier, husky
 
 ### Safe Dependencies
+
 Protect specific packages from removal:
+
 ```bash
 depsweep --safe "lodash,moment,axios" --measure-impact --dry-run
 ```
 
 ### Dry Run Mode
+
 Always test before making changes:
+
 ```bash
 depsweep --measure-impact --dry-run  # Safe - no changes made
 depsweep --measure-impact            # Actually removes dependencies
@@ -121,21 +131,22 @@ depsweep --measure-impact            # Actually removes dependencies
 
 ## Configuration Options
 
-| Option | Short | Description |
-|--------|-------|-------------|
-| `--measure-impact` | `-m` | Calculate environmental impact |
-| `--dry-run` | `-d` | Run without making changes |
-| `--verbose` | `-v` | Display detailed information |
-| `--aggressive` | `-a` | Allow removal of protected dependencies |
-| `--safe <deps>` | `-s` | Dependencies that will not be removed |
-| `--ignore <paths>` | `-i` | Patterns to ignore during scanning |
-| `--no-progress` | `-n` | Disable progress bar |
-| `--version` | | Display version information |
-| `--help` | `-h` | Display help information |
+| Option             | Short | Description                             |
+| ------------------ | ----- | --------------------------------------- |
+| `--measure-impact` | `-m`  | Calculate environmental impact          |
+| `--dry-run`        | `-d`  | Run without making changes              |
+| `--verbose`        | `-v`  | Display detailed information            |
+| `--aggressive`     | `-a`  | Allow removal of protected dependencies |
+| `--safe <deps>`    | `-s`  | Dependencies that will not be removed   |
+| `--ignore <paths>` | `-i`  | Patterns to ignore during scanning      |
+| `--no-progress`    | `-n`  | Disable progress bar                    |
+| `--version`        |       | Display version information             |
+| `--help`           | `-h`  | Display help information                |
 
 ## Advanced Usage
 
 ### Ignore Patterns
+
 ```bash
 # Ignore multiple directories
 depsweep --ignore "src/**,tests/**,docs/**" --measure-impact --dry-run
@@ -145,16 +156,20 @@ depsweep --ignore "*.test.js,*.spec.js" --measure-impact --dry-run
 ```
 
 ### Workspace Support
+
 DepSweep automatically detects and analyzes:
+
 - Monorepos with workspaces
 - Lerna projects
 - Yarn workspaces
 - pnpm workspaces
 
 ### GitHub Actions - Analyze Any Repository
+
 DepSweep includes a GitHub Actions workflow that allows you to analyze any repository or npm package without cloning it locally. Results are automatically posted as a comment on your issue and the issue is closed.
 
 #### Using Issue Template (Recommended)
+
 1. Go to the **Issues** tab in the DepSweep repository
 2. Click **New Issue**
 3. Select **Analyze Repository** template
@@ -168,6 +183,7 @@ DepSweep includes a GitHub Actions workflow that allows you to analyze any repos
 5. Click **Submit new issue**
 
 The workflow will automatically:
+
 - Clone the repository (if GitHub URL) or install the package
 - Run DepSweep analysis with environmental impact reporting
 - Generate a comprehensive report
@@ -176,7 +192,9 @@ The workflow will automatically:
 - Upload detailed report as a downloadable artifact
 
 #### Using Workflow Dispatch (Advanced)
+
 For manual workflow execution:
+
 1. Go to the **Actions** tab
 2. Select **Analyze Repository** workflow
 3. Click **Run workflow**
@@ -186,6 +204,7 @@ For manual workflow execution:
 **Note**: The issue template method is recommended as it provides better tracking and automatic result posting.
 
 ### Performance Optimization
+
 - **Memory Efficient**: Uses optimized caching and memory management
 - **Concurrent Processing**: Parallel file analysis for faster results
 - **Smart Caching**: Caches dependency analysis results
@@ -216,6 +235,7 @@ npm run test:e2e
 ## Performance
 
 DepSweep is optimized for performance:
+
 - **Memory Usage**: 25-44MB for large projects
 - **Processing Speed**: 1-2 seconds for complex projects
 - **Concurrent Operations**: Parallel file processing

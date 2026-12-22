@@ -3,14 +3,12 @@
 // Phase 3 lint cleanup complete: all src files now pass eslint with 0 errors, 0 warnings.
 
 import { execSync, type ExecSyncOptions } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { stdin as input, stdout as output } from 'node:process';
 import { createInterface } from 'node:readline/promises';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- imported for import.meta.dirname in getDepsweepVersion()
-import { fileURLToPath } from 'node:url';
 
 import chalk from 'chalk';
 import cliProgress from 'cli-progress';
@@ -847,8 +845,21 @@ async function init(): Promise<void> {
   }
 }
 
+// npm installs the bin as a symlink named `depsweep`, so compare real paths, not the file name.
+function isExecutedDirectly(): boolean {
+  const [, entry] = process.argv;
+  if (entry === undefined) {
+    return false;
+  }
+  try {
+    return realpathSync(entry) === import.meta.filename;
+  } catch {
+    return false;
+  }
+}
+
 // Only run init when this file is executed directly
-if (process.argv[1]?.endsWith('index.js')) {
+if (isExecutedDirectly()) {
   // eslint-disable-next-line unicorn/prefer-top-level-await, promise/prefer-await-to-callbacks, promise/prefer-await-to-then -- init() is guarded by the argv check; top-level await cannot be conditionally gated
   init().catch((error) => {
     console.error(chalk.red(MESSAGES.fatalError), error);

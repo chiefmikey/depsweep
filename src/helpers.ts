@@ -200,16 +200,6 @@ export async function parseConfigFile(filePath: string): Promise<unknown> {
   }
 }
 
-// CJS/ESM interop: @babel/traverse may expose its default export as .default.
-// The no-unsafe-* family is disabled here because traverse's types don't advertise
-// .default and the cast-to-any is the only portable way to detect the ESM wrapper.
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/strict-boolean-expressions, @typescript-eslint/no-unsafe-type-assertion */
-const traverseFunction = ((traverse as any).default || traverse) as (
-  ast: unknown,
-  options: unknown,
-) => void;
-/* eslint-enable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/strict-boolean-expressions, @typescript-eslint/no-unsafe-type-assertion */
-
 export function matchesDependency(
   importSource: string,
   dependency: string,
@@ -316,17 +306,13 @@ export async function isDependencyUsedInFile(
           'typescript',
           'jsx',
           'decorators-legacy',
-          'classProperties',
-          'dynamicImport',
           'exportDefaultFrom',
-          'exportNamespaceFrom',
-          'importMeta',
         ],
         sourceType: 'unambiguous',
       });
 
       let isUsed = false;
-      traverseFunction(ast, {
+      traverse(ast, {
         CallExpression(importPath: NodePath<CallExpression>) {
           if (
             importPath.node.callee.type === 'Identifier' &&
@@ -355,7 +341,7 @@ export async function isDependencyUsedInFile(
           }
         },
         TSImportType(importPath: NodePath<TSImportType>) {
-          const importSource = importPath.node.argument.value;
+          const importSource = importPath.node.source.value;
           if (matchesDependency(importSource, dependency)) {
             isUsed = true;
             importPath.stop();

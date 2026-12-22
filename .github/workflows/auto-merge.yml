@@ -20,7 +20,7 @@ jobs:
       - name: Skip major version bumps
         id: gate
         run: |
-          if [[ "$PR_TITLE" =~ from\ ([0-9]+)\.[0-9.]+\ to\ ([0-9]+)\. && "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]]; then
+          if [[ "$PR_TITLE" =~ from\ ([0-9]+)(\.[0-9.]+)?\ to\ ([0-9]+) && "${BASH_REMATCH[1]}" != "${BASH_REMATCH[3]}" ]]; then
             echo "major=true" >> "$GITHUB_OUTPUT"
             echo "Major bump, left for manual review: $PR_TITLE"
           else

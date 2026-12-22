@@ -13,8 +13,8 @@ const config: Config.InitialOptions = {
         useESM: true,
       },
     ],
-    // Babel 8 ships ESM only and Jest runs these tests as CommonJS, so compile it.
-    "/node_modules/@babel/.+\\.js$": [
+    // Babel 8, js-tokens and obug ship ESM only; Jest runs these tests as CommonJS, so compile them.
+    "/node_modules/(@babel|js-tokens|obug)/.+\\.js$": [
       "ts-jest",
       {
         diagnostics: false,
@@ -29,7 +29,7 @@ const config: Config.InitialOptions = {
       },
     ],
   },
-  transformIgnorePatterns: ["/node_modules/(?!@babel/)"],
+  transformIgnorePatterns: ["/node_modules/(?!(@babel|js-tokens|obug)/)"],
   collectCoverageFrom: ["src/**/*.ts", "!src/**/*.d.ts", "!src/**/index.ts"],
   coverageDirectory: "coverage",
   coverageReporters: [

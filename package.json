@@ -107,7 +107,7 @@
     "@mikey-pro/prettier-config": "^10.3.4",
     "@types/cli-progress": "^3.11.6",
     "@types/jest": "^30.0.0",
-    "@types/node": "^25.9.9",
+    "@types/node": "^26.6.12",
     "@types/picomatch": "^4.0.3",
     "@types/shell-escape": "^0.2.3",
     "eslint": "^10.12.0",

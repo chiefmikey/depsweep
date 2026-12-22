@@ -142,6 +142,7 @@ async function handleJsonOutput(options_: {
   dependencies: string[];
   packageJsonPath: string;
   savedConsoleLog: typeof console.log | undefined;
+  version: string;
 }): Promise<void> {
   const {
     dependencies,
@@ -153,6 +154,7 @@ async function handleJsonOutput(options_: {
     protectedUnused,
     savedConsoleLog,
     unusedDependencies,
+    version,
   } = options_;
 
   const projectName =
@@ -167,7 +169,7 @@ async function handleJsonOutput(options_: {
     timestamp: new Date().toISOString(),
     totalDependencies: dependencies.length,
     unusedDependencies: [...unusedDependencies],
-    version: '1.0.0',
+    version,
   };
 
   if (unusedDependencies.length > 0 && options.measureImpact === true) {
@@ -189,7 +191,7 @@ async function handleJsonOutput(options_: {
       timestamp: new Date().toISOString(),
       totalDependencies: dependencies.length,
       unusedDependencies: unusedDepInfos,
-      version: '1.0.0',
+      version,
     };
 
     const jsonText = JSON.stringify(globalResult, null, 2);
@@ -462,7 +464,7 @@ async function main(): Promise<void> {
         timestamp: new Date().toISOString(),
         totalDependencies: 0,
         unusedDependencies: [],
-        version: '1.0.0',
+        version: depsweepVersion,
       };
       const jsonText = JSON.stringify(scanResult, null, 2);
       if (savedConsoleLog !== undefined) {
@@ -686,6 +688,7 @@ async function main(): Promise<void> {
         protectedUnused,
         savedConsoleLog,
         unusedDependencies,
+        version: depsweepVersion,
       });
       return;
     }

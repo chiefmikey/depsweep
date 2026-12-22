@@ -14,6 +14,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -26,7 +27,7 @@ const USED = 'smoke-used-dep';
 const UNUSED = 'smoke-unused-dep';
 
 /** Problems with a `depsweep --json` report; an empty list means it passed. */
-export function reportProblems(stdout, expectedUnused) {
+export function reportProblems(stdout, expectedUnused, expectedVersion) {
   let report;
   try {
     report = JSON.parse(stdout);
@@ -45,6 +46,9 @@ export function reportProblems(stdout, expectedUnused) {
     problems.push(
       `totalDependencies is ${report.totalDependencies}, expected 2`,
     );
+  }
+  if (report.version !== expectedVersion) {
+    problems.push(`version is ${report.version}, expected ${expectedVersion}`);
   }
   return problems;
 }
@@ -110,7 +114,10 @@ function smoke(expectedUnused) {
 
     const report = run(bin, ['--json', '--quick-check', '--dry-run'], fixture);
     console.log(report);
-    return [...problems, ...reportProblems(report, expectedUnused)];
+    const { version } = JSON.parse(
+      readFileSync(path.join(root, 'package.json'), 'utf8'),
+    );
+    return [...problems, ...reportProblems(report, expectedUnused, version)];
   } finally {
     rmSync(scratch, { force: true, recursive: true });
   }

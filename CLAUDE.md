@@ -66,7 +66,7 @@ npm run dev:run        # build + run
 
 - ESM project: use `import`, never `require` in source
 - Conventional commits: `feat:`, `fix:`, `chore:`, etc.
-- Babel traverse CJS/ESM interop: `(traverse as any).default || traverse`
+- Babel 8, js-tokens and obug are ESM-only: jest transforms them (see `jest.config.ts`); no traverse interop shim
 - `jest.clearAllMocks()` doesn't clear `mockResolvedValueOnce` — use `mockReset()`
 
 ## Testing

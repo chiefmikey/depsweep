@@ -1,35 +1,42 @@
 version: 2
 updates:
-  - package-ecosystem: "npm"
-    directory: "/"
+  - package-ecosystem: 'npm'
+    directory: '/'
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "08:00"
-      timezone: "America/Denver"
+      interval: 'weekly'
+      day: 'monday'
+      time: '08:00'
+      timezone: 'America/Denver'
     commit-message:
-      prefix: "npm"
+      prefix: 'npm'
     labels:
-      - "dependencies"
+      - 'dependencies'
     open-pull-requests-limit: 100
     # Minor and patch updates arrive as one PR, so lockfile PRs stop conflicting with each other.
     groups:
       minor-and-patch:
-        update-types: ["minor", "patch"]
+        update-types: ['minor', 'patch']
+    ignore:
+      # Types track the oldest supported runtime (engines.node), not the newest Node.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # TypeScript 7 waits for ts-jest (<7) and typescript-eslint (<6.1.0) peer support.
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: 'github-actions'
+    directory: '/'
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "08:00"
-      timezone: "America/Denver"
+      interval: 'weekly'
+      day: 'monday'
+      time: '08:00'
+      timezone: 'America/Denver'
     commit-message:
-      prefix: "actions"
+      prefix: 'actions'
     labels:
-      - "dependencies"
+      - 'dependencies'
     open-pull-requests-limit: 100
     # Minor and patch updates arrive as one PR, so lockfile PRs stop conflicting with each other.
     groups:
       minor-and-patch:
-        update-types: ["minor", "patch"]
+        update-types: ['minor', 'patch']

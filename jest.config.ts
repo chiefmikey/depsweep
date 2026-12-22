@@ -13,7 +13,23 @@ const config: Config.InitialOptions = {
         useESM: true,
       },
     ],
+    // Babel 8, js-tokens and obug ship ESM only; Jest runs these tests as CommonJS, so compile them.
+    "/node_modules/(@babel|js-tokens|obug)/.+\\.js$": [
+      "ts-jest",
+      {
+        diagnostics: false,
+        tsconfig: {
+          allowJs: true,
+          esModuleInterop: true,
+          isolatedModules: true,
+          module: "ESNext",
+          moduleResolution: "bundler",
+          target: "es2022",
+        },
+      },
+    ],
   },
+  transformIgnorePatterns: ["/node_modules/(?!(@babel|js-tokens|obug)/)"],
   collectCoverageFrom: ["src/**/*.ts", "!src/**/*.d.ts", "!src/**/index.ts"],
   coverageDirectory: "coverage",
   coverageReporters: [

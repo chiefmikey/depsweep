@@ -1,8 +1,6 @@
 {
   "compilerOptions": {
-    "lib": [
-      "es2022"
-    ],
+    "lib": ["es2022"],
     "moduleResolution": "bundler",
     "module": "ESNext",
     "target": "es2022",
@@ -19,32 +17,16 @@
     "preserveConstEnums": true,
     "outDir": "./dist",
     "declaration": true,
-    "types": [
-      "node",
-      "jest"
-    ],
+    "types": ["node", "jest"],
     "paths": {
-      "@/*": [
-        "src/*"
-      ]
+      "@/*": ["./src/*"]
     },
-    "baseUrl": ".",
     "resolveJsonModule": true,
     "allowArbitraryExtensions": true,
     "rootDir": "./src"
   },
-  "include": [
-    "src/**/*",
-    "test/**/*",
-    "jest.config.*.ts",
-    "src"
-  ],
-  "exclude": [
-    "node_modules",
-    "dist",
-    "jest.config.*.ts",
-    "test"
-  ],
+  "include": ["src/**/*", "test/**/*", "jest.config.*.ts", "src"],
+  "exclude": ["node_modules", "dist", "jest.config.*.ts", "test"],
   "ts-node": {
     "esm": true,
     "experimentalSpecifierResolution": "node"

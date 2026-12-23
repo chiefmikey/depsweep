@@ -468,3 +468,110 @@ describe('--safe', () => {
     expect(report.protectedDependencies).toContain('left-pad');
   });
 });
+
+describe('implicit usage', () => {
+  it('keeps typescript, and @types/node with it, in a TypeScript project', async () => {
+    await expect(
+      findUnused(['typescript', '@types/node'], {
+        'src/a.mts': 'export const a = 1;\n',
+      }),
+    ).resolves.toEqual([]);
+  });
+
+  it('keeps @types/node in a checkJs project with no TypeScript files', async () => {
+    await expect(
+      findUnused(['typescript', '@types/node'], {
+        'tsconfig.json': '{"compilerOptions":{"checkJs":true}}',
+        'index.js': 'export const a = 1;\n',
+      }),
+    ).resolves.toEqual([]);
+  });
+
+  it.each([
+    [{ 'tsconfig.json': '{"compilerOptions":{"importHelpers":true,},}' }, []],
+    [{ 'tsconfig.json': '{"extends":"@acme/tsconfig/node"}' }, []],
+    [
+      {
+        'tsconfig.json': '{"extends":"./base"}',
+        'base.json': '{"compilerOptions":{"strict":true}}',
+      },
+      ['tslib'],
+    ],
+  ])('decides tslib from importHelpers: %j', async (files, unused) => {
+    await expect(
+      findUnused(['tslib'], files as unknown as Record<string, string>),
+    ).resolves.toEqual(unused);
+  });
+
+  it('reads nested object keys in package.json config', async () => {
+    await expect(
+      findUnused(
+        ['autoprefixer'],
+        {},
+        {
+          postcss: { plugins: { autoprefixer: {} } },
+        },
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  it.each([
+    [{}, { 'a.test.js': '/**\n * @jest-environment jsdom\n */\n' }],
+    [{ scripts: { test: 'jest --env=jsdom' } }, {}],
+    [{ scripts: { test: 'jest --env jsdom' } }, {}],
+  ])('finds jest environments: %j %j', async (manifest, files) => {
+    await expect(
+      findUnused(
+        ['jest-environment-jsdom'],
+        files as Record<string, string>,
+        manifest,
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  it('finds a conventional-changelog preset in a nested package.json', async () => {
+    await expect(
+      findUnused(['conventional-changelog-angular'], {
+        'packages/a/package.json':
+          '{"scripts":{"changelog":"conventional-changelog -p angular -i CHANGELOG.md"}}',
+      }),
+    ).resolves.toEqual([]);
+  });
+});
+
+describe('ESLint short names', () => {
+  const flagged = (dependency: string, files: Record<string, string>) =>
+    findUnused(['eslint', dependency], files).then((unused) =>
+      unused.includes(dependency),
+    );
+
+  it('does not read the import keyword as eslint-plugin-import', async () => {
+    await expect(
+      flagged('eslint-plugin-import', {
+        'eslint.config.js':
+          "import js from '@eslint/js';\nexport default [js];\n",
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it.each([
+    ['eslint-plugin-import', '.eslintrc', 'plugins:\n  - import\n'],
+    ['eslint-plugin-import', '.eslintrc.yml', 'rules:\n  import/first: 2\n'],
+    ['eslint-plugin-import', '.eslintrc.yml', 'plugins: [react, import]\n'],
+    [
+      'eslint-plugin-import',
+      'eslint.config.js',
+      "export default [{ rules: { 'import/first': 2 } }];\n",
+    ],
+    ['eslint-config-standard', '.eslintrc.yaml', 'extends: standard\n'],
+    ['eslint-formatter-pretty', 'ci/.eslintrc.json', '{"extends":"x"}'],
+  ])('still finds %s in %s', async (dependency, file, content) => {
+    const scripts =
+      dependency === 'eslint-formatter-pretty'
+        ? { scripts: { lint: 'eslint --format=pretty .' } }
+        : {};
+    await expect(
+      findUnused(['eslint', dependency], { [file]: content }, scripts),
+    ).resolves.not.toContain(dependency);
+  });
+});

@@ -129,15 +129,6 @@ const PLUGIN_CONVENTIONS: readonly PluginConvention[] = [
   { parent: 'eslint', prefix: 'eslint-import-resolver-' },
 ];
 
-const ESLINTRC_NAMES = new Set([
-  '.eslintrc',
-  '.eslintrc.cjs',
-  '.eslintrc.js',
-  '.eslintrc.json',
-  '.eslintrc.yaml',
-  '.eslintrc.yml',
-]);
-
 const DEPENDENCY_FIELDS = [
   'dependencies',
   'devDependencies',
@@ -243,18 +234,21 @@ function jsonValue(node: Node): unknown {
   return null;
 }
 
+function parseJsonc(content: string): unknown {
+  try {
+    return JSON.parse(content) as unknown;
+  } catch {
+    return jsonValue(parseExpression(content));
+  }
+}
+
 export async function getTSConfig(
   projectRoot: string,
 ): Promise<TsConfig | null> {
   try {
     const tsConfigPath = path.join(projectRoot, 'tsconfig.json');
     const content = await readFile(tsConfigPath, 'utf8');
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(content);
-    } catch {
-      parsed = jsonValue(parseExpression(content));
-    }
+    const parsed = parseJsonc(content);
     return isRecord(parsed) ? parsed : null;
   } catch {
     return null;
@@ -262,7 +256,7 @@ export async function getTSConfig(
 }
 
 function hasTSFiles(files: string[]): boolean {
-  return files.some((file) => file.endsWith('.ts') || file.endsWith('.tsx'));
+  return files.some((file) => /\.(?:[cm]?ts|tsx)$/u.test(file));
 }
 
 export function scanForDependency(
@@ -296,6 +290,25 @@ export function scanForDependency(
   }
 
   return false;
+}
+
+function escapeRegex(text: string): string {
+  return text.replaceAll(/[$()*+.?[\\\]^{|}]/gu, String.raw`\$&`);
+}
+
+async function findFileContaining(
+  files: string[],
+  pattern: RegExp,
+): Promise<string | undefined> {
+  for (const file of files) {
+    const content =
+      // eslint-disable-next-line no-await-in-loop -- sequential scan; stops at first match
+      await OptimizedFileReader.getInstance().readFile(file);
+    if (pattern.test(content)) {
+      return file;
+    }
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -380,6 +393,14 @@ function isTypesInTsConfig(basePackage: string, tsConfig: TsConfig): boolean {
   );
 }
 
+function checkTypeScriptUsage(sourceFiles: string[]): string[] {
+  const found = sourceFiles.find(
+    (file) =>
+      /^tsconfig.*\.json$/u.test(path.basename(file)) || hasTSFiles([file]),
+  );
+  return found === undefined ? [] : [`${found} (TypeScript project)`];
+}
+
 async function isTypeReferencedInComments(
   basePackage: string,
   file: string,
@@ -442,7 +463,7 @@ async function handleAtTypesDetection(
   // read is always consumed in call order (matters for test mock queues).
   const tsConfig = await getTSConfig(context.projectRoot);
 
-  if (basePackage === 'node' && hasTSFiles(sourceFiles)) {
+  if (basePackage === 'node' && checkTypeScriptUsage(sourceFiles).length > 0) {
     info.requiredByPackages.add('typescript');
     return info;
   }
@@ -470,6 +491,22 @@ async function handleAtTypesDetection(
   return info;
 }
 
+// Configs also name packages as object keys ({ plugins: { autoprefixer: {} } }).
+function hasConfigKey(value: unknown, dependency: string): boolean {
+  if (Array.isArray(value)) {
+    return value.some((item) => hasConfigKey(item, dependency));
+  }
+  return (
+    isRecord(value) &&
+    Object.entries(value).some(
+      ([key, nested]) =>
+        key === dependency ||
+        key.startsWith(`${dependency}/`) ||
+        hasConfigKey(nested, dependency),
+    )
+  );
+}
+
 function checkPackageJsonConfigFields(
   dependency: string,
   packageJsonConfig: Record<string, unknown>,
@@ -482,7 +519,8 @@ function checkPackageJsonConfigFields(
       (field === dependency ||
         (typeof value === 'string'
           ? value.includes(dependency)
-          : scanForDependency(value, dependency))),
+          : scanForDependency(value, dependency)) ||
+        hasConfigKey(value, dependency)),
   );
 
   if (foundInConfig) {
@@ -701,6 +739,20 @@ function checkVitestCoverageProvider(
     : [`${found.file} (vitest coverage provider)`];
 }
 
+function scriptsMatching(
+  pattern: RegExp,
+  context: DependencyContext,
+): string[] {
+  const found = Object.values(context.scripts ?? {}).some(
+    (script) => typeof script === 'string' && pattern.test(script),
+  );
+  return found
+    ? [
+        `${path.join(context.projectRoot, FILE_PATTERNS.PACKAGE_JSON)} (scripts)`,
+      ]
+    : [];
+}
+
 async function checkJestEnvironmentProvider(
   dependency: string,
   context: DependencyContext,
@@ -743,7 +795,24 @@ async function checkJestEnvironmentProvider(
     }
   }
 
-  return [];
+  const name = escapeRegex(environmentName);
+  // eslint-disable-next-line security/detect-non-literal-regexp -- escaped package name slice
+  const flag = new RegExp(String.raw`--env(?:=|\s+)["']?${name}(?![\w-])`, 'u');
+  const inScripts = scriptsMatching(flag, context);
+  if (inScripts.length > 0) {
+    return inScripts;
+  }
+
+  // eslint-disable-next-line security/detect-non-literal-regexp -- escaped package name slice
+  const pragma = new RegExp(
+    String.raw`@jest-environment\s+${name}(?![\w-])`,
+    'u',
+  );
+  const testFile = await findFileContaining(
+    sourceFiles.filter((f) => /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(f)),
+    pragma,
+  );
+  return testFile === undefined ? [] : [`${testFile} (jest environment)`];
 }
 
 async function findInConfigFiles(
@@ -776,7 +845,7 @@ async function readEslintConfigs(
   }
   const configFiles = sourceFiles.filter((f) => {
     const base = path.basename(f);
-    return base.startsWith('eslint.config') || ESLINTRC_NAMES.has(base);
+    return base.startsWith('eslint.config') || base.startsWith('.eslintrc');
   });
   for (const file of configFiles) {
     const content =
@@ -787,21 +856,49 @@ async function readEslintConfigs(
   return configs;
 }
 
-async function findEslintPluginInConfigs(
-  pluginShortName: string,
+// Short names such as "import" are also JavaScript words, so only the forms
+// ESLint configs use to name a plugin, config or formatter count.
+function namesEslintPackage(config: TextFile, shortName: string): boolean {
+  const name = escapeRegex(shortName);
+  const forms = [`plugin:${name}[/"'\`]`, `(["'\`])${name}(?:\\1|/)`];
+  const base = path.basename(config.file);
+  if (base === '.eslintrc' || /\.ya?ml$/u.test(base)) {
+    const end = String.raw`(?=$|[\s,\]/#])`;
+    forms.push(
+      String.raw`^\s*-\s+${name}${end}`,
+      String.raw`\bextends:\s*${name}${end}`,
+      String.raw`\b(?:extends|plugins):\s*\[(?:[^\]]*,)?\s*${name}${end}`,
+      String.raw`^\s*${name}/[^\s:]*\s*:`,
+    );
+  }
+  return forms.some((form) =>
+    // eslint-disable-next-line security/detect-non-literal-regexp -- built from an escaped package name slice
+    new RegExp(form, 'mu').test(config.content),
+  );
+}
+
+async function findEslintNameUsage(
+  prefix: string,
+  shortName: string,
   sourceFiles: string[],
   context: DependencyContext,
 ): Promise<string | undefined> {
-  const configs = await readEslintConfigs(sourceFiles, context);
-  const found = configs.find(
-    ({ content }) =>
-      content.includes(`plugin:${pluginShortName}/`) ||
-      content.includes(`plugin:${pluginShortName}'`) ||
-      content.includes(`plugin:${pluginShortName}"`),
+  const name = escapeRegex(shortName);
+  // eslint-disable-next-line security/detect-non-literal-regexp -- escaped package name slice
+  const inScript = new RegExp(
+    prefix === 'eslint-formatter-'
+      ? String.raw`(?:^|\s)(?:-f|--format)(?:=|\s+)["']?${name}(?![\w-])`
+      : String.raw`(?<![\w-])${name}(?![\w-])`,
+    'iu',
   );
+  if (scriptsMatching(inScript, context).length > 0) {
+    return `${path.join(context.projectRoot, FILE_PATTERNS.PACKAGE_JSON)} (eslint plugin:scripts)`;
+  }
+  const configs = await readEslintConfigs(sourceFiles, context);
+  const found = configs.find((config) => namesEslintPackage(config, shortName));
   return found === undefined
     ? undefined
-    : `${found.file} (eslint plugin:${pluginShortName})`;
+    : `${found.file} (eslint plugin:${shortName})`;
 }
 
 // "@scope/eslint-plugin" is configured as "@scope", and
@@ -865,6 +962,10 @@ async function checkSinglePluginConvention(
   const { configPattern, parent, prefix } = conv;
   const shortName = dependency.slice(prefix.length);
 
+  if (parent === 'eslint' && prefix !== 'eslint-import-resolver-') {
+    return findEslintNameUsage(prefix, shortName, sourceFiles, context);
+  }
+
   if (configPattern !== undefined) {
     const configFiles = sourceFiles.filter((f) =>
       configPattern.test(path.basename(f)),
@@ -896,10 +997,6 @@ async function checkSinglePluginConvention(
   );
   if (shortUsedFiles.length > 0) {
     return `${shortUsedFiles[0]} (${parent} plugin:source)`;
-  }
-
-  if (prefix === 'eslint-plugin-') {
-    return findEslintPluginInConfigs(shortName, sourceFiles, context);
   }
 
   if (prefix === 'eslint-import-resolver-') {
@@ -1014,20 +1111,6 @@ function getScriptUsage(
   );
 }
 
-function scriptsMatching(
-  pattern: RegExp,
-  context: DependencyContext,
-): string[] {
-  const found = Object.values(context.scripts ?? {}).some(
-    (script) => typeof script === 'string' && pattern.test(script),
-  );
-  return found
-    ? [
-        `${path.join(context.projectRoot, FILE_PATTERNS.PACKAGE_JSON)} (scripts)`,
-      ]
-    : [];
-}
-
 // v8 is vitest's default coverage provider, so it can be in use unnamed.
 function checkDefaultCoverageProvider(
   vitestConfigs: TextFile[],
@@ -1098,6 +1181,156 @@ async function checkJestUsage(
   return checkJestEnvironmentProvider(dependency, context, sourceFiles);
 }
 
+// An "extends" target as tsc would find it, or undefined when unreadable.
+async function readExtendedConfig(
+  specifier: string,
+  fromDirectory: string,
+): Promise<{ file: string; content: string } | undefined> {
+  const bases: string[] = [];
+  if (specifier.startsWith('.') || path.isAbsolute(specifier)) {
+    bases.push(path.resolve(fromDirectory, specifier));
+  } else {
+    let directory = fromDirectory;
+    while (path.dirname(directory) !== directory) {
+      bases.push(path.join(directory, 'node_modules', specifier));
+      directory = path.dirname(directory);
+    }
+  }
+  const candidates = bases.flatMap((base) => [
+    base,
+    `${base}.json`,
+    path.join(base, 'tsconfig.json'),
+  ]);
+  for (const file of candidates) {
+    try {
+      // eslint-disable-next-line no-await-in-loop -- first readable candidate wins
+      return { content: await readFile(file, 'utf8'), file };
+    } catch {
+      // try the next one
+    }
+  }
+  return undefined;
+}
+
+// True when the config turns importHelpers on, or extends one that cannot be
+// read and so might.
+async function mayImportHelpers(
+  file: string,
+  content: string,
+  seen: Set<string>,
+): Promise<boolean> {
+  if (seen.has(file)) {
+    return false;
+  }
+  seen.add(file);
+  let config: unknown;
+  try {
+    config = parseJsonc(content);
+  } catch {
+    return false;
+  }
+  if (!isRecord(config)) {
+    return false;
+  }
+  const options = config.compilerOptions;
+  if (isRecord(options) && typeof options.importHelpers === 'boolean') {
+    return options.importHelpers;
+  }
+  const parents: unknown[] = [config.extends].flat();
+  for (const parent of parents) {
+    if (typeof parent === 'string') {
+      // eslint-disable-next-line no-await-in-loop -- sequential with early exit
+      const base = await readExtendedConfig(parent, path.dirname(file));
+      if (
+        base === undefined ||
+        // eslint-disable-next-line no-await-in-loop -- sequential with early exit
+        (await mayImportHelpers(base.file, base.content, seen))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function checkTslibUsage(sourceFiles: string[]): Promise<string[]> {
+  const tsConfigs = sourceFiles.filter((file) =>
+    /^tsconfig.*\.json$/u.test(path.basename(file)),
+  );
+  for (const file of tsConfigs) {
+    // eslint-disable-next-line no-await-in-loop -- sequential with early exit
+    const content = await OptimizedFileReader.getInstance().readFile(file);
+    // eslint-disable-next-line no-await-in-loop -- sequential with early exit
+    if (await mayImportHelpers(file, content, new Set())) {
+      return [`${file} (importHelpers)`];
+    }
+  }
+  return [];
+}
+
+// conventional-changelog-X is loaded by naming its preset X.
+async function checkChangelogPreset(
+  preset: string,
+  context: DependencyContext,
+  sourceFiles: string[],
+): Promise<string[]> {
+  const name = escapeRegex(preset);
+  // eslint-disable-next-line security/detect-non-literal-regexp -- escaped package name slice
+  const command = new RegExp(
+    String.raw`conventional-changelog\b[^&|;]*?\s(?:-p\s*|--preset(?:=|\s+))["']?${name}(?![\w-])`,
+    'u',
+  );
+  // eslint-disable-next-line security/detect-non-literal-regexp -- escaped package name slice
+  const setting = new RegExp(
+    `\\bpreset["']?\\s*:\\s*["'\`]?${name}(?![\\w-])`,
+    'u',
+  );
+  const [rootScript] = scriptsMatching(command, context);
+  if (rootScript !== undefined) {
+    return [rootScript];
+  }
+  const rootConfig = context.configs?.[FILE_PATTERNS.PACKAGE_JSON] as unknown;
+  if (setting.test(JSON.stringify(rootConfig ?? {}))) {
+    return [path.join(context.projectRoot, FILE_PATTERNS.PACKAGE_JSON)];
+  }
+  for (const file of sourceFiles) {
+    const isManifest = path.basename(file) === FILE_PATTERNS.PACKAGE_JSON;
+    if (isManifest || isConfigFile(file) || /\.(?:json|ya?ml)$/u.test(file)) {
+      // eslint-disable-next-line no-await-in-loop -- sequential scan; stops at first match
+      const content = await OptimizedFileReader.getInstance().readFile(file);
+      if (setting.test(content) || (isManifest && command.test(content))) {
+        return [`${file} (changelog preset)`];
+      }
+    }
+  }
+  return [];
+}
+
+// Packages a build or release tool loads on its own
+async function checkImplicitUsage(
+  dependency: string,
+  context: DependencyContext,
+  sourceFiles: string[],
+): Promise<string[]> {
+  if (dependency === 'typescript') {
+    return checkTypeScriptUsage(sourceFiles);
+  }
+  if (dependency === 'tslib') {
+    return checkTslibUsage(sourceFiles);
+  }
+  if (dependency === '@astrojs/check') {
+    return scriptsMatching(/\bastro\s+check\b/u, context);
+  }
+  const changelog = 'conventional-changelog-';
+  return dependency.startsWith(changelog)
+    ? checkChangelogPreset(
+        dependency.slice(changelog.length),
+        context,
+        sourceFiles,
+      )
+    : [];
+}
+
 // Tools that run without being imported or named
 async function checkToolUsage(
   dependency: string,
@@ -1114,8 +1347,13 @@ async function checkToolUsage(
     return configFiles;
   }
 
-  if (dependency === '@astrojs/check') {
-    return scriptsMatching(/\bastro\s+check\b/u, context);
+  const implicitFiles = await checkImplicitUsage(
+    dependency,
+    context,
+    sourceFiles,
+  );
+  if (implicitFiles.length > 0) {
+    return implicitFiles;
   }
 
   const eslintPluginFiles = await checkScopedEslintPlugin(

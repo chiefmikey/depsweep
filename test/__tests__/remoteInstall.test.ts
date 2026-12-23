@@ -37,7 +37,8 @@ describe('installUntrustedProject', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  it('never runs a program named by the repository .npmrc', () => {
+  it('never runs a program named by the repository .npmrc, and says so when the install fails', () => {
+    const warn = jest.spyOn(process.stderr, 'write').mockReturnValue(true);
     write(
       'package.json',
       JSON.stringify({
@@ -50,7 +51,12 @@ describe('installUntrustedProject', () => {
     write('.npmrc', `git=${path.join(directory, 'hostile.sh')}\n`);
 
     // Old npm reaches the git dependency and fails; new npm refuses it
-    expect(() => installUntrustedProject(directory)).toThrow();
+    installUntrustedProject(directory);
+
     expect(existsSync(marker)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('dependency installation failed'),
+    );
+    warn.mockRestore();
   });
 });

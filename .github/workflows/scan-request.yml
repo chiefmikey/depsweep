@@ -7,7 +7,11 @@ on:
 jobs:
   scan:
     name: Scan Project
-    if: startsWith(github.event.issue.title, 'depsweep:')
+    # Maintainers only: a scan downloads and reads a repository somebody names
+    if: >-
+      startsWith(github.event.issue.title, 'depsweep:') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+      github.event.issue.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -45,7 +49,7 @@ jobs:
         id: validate
         if: steps.parse.outputs.repo
         env:
-          GH_TOKEN: ${{ secrets.ADMIN_PAT }}
+          GH_TOKEN: ${{ github.token }}
           TARGET_REPO: ${{ steps.parse.outputs.repo }}
         run: |
           if ! gh api "repos/$TARGET_REPO" --silent 2>/dev/null; then
@@ -108,23 +112,20 @@ jobs:
       - name: Checkout depsweep
         if: steps.validate.outputs.valid == 'true'
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         if: steps.validate.outputs.valid == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install depsweep
         if: steps.validate.outputs.valid == 'true'
         run: |
           npm ci --ignore-scripts
           npm run build
-
-      - name: Setup pnpm
-        if: steps.validate.outputs.valid == 'true'
-        run: npm install -g pnpm
 
       - name: Run depsweep scan
         if: steps.validate.outputs.valid == 'true'

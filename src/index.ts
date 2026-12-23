@@ -3,7 +3,7 @@
 // Phase 3 lint cleanup complete: all src files now pass eslint with 0 errors, 0 warnings.
 
 import { execSync, type ExecSyncOptions } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +39,7 @@ import {
   MemoryOptimizer,
   PerformanceMonitor,
 } from './performance-optimizations.js';
+import { installUntrustedProject } from './remoteInstall.js';
 import {
   findClosestPackageJson,
   getDependencies,
@@ -277,43 +278,15 @@ function cloneAndInstall(
     // non-critical
   }
 
-  // Detect package manager and install
   log(chalk.blue('Installing dependencies...'));
   try {
-    if (existsSync(path.join(temporaryDirectory, 'pnpm-lock.yaml'))) {
-      execSync('pnpm install --no-frozen-lockfile --ignore-scripts', {
-        ...execOptions,
-        cwd: temporaryDirectory,
-        timeout: 300_000,
-      });
-    } else if (existsSync(path.join(temporaryDirectory, 'yarn.lock'))) {
-      execSync('yarn install --ignore-scripts', {
-        ...execOptions,
-        cwd: temporaryDirectory,
-        timeout: 300_000,
-      });
-    } else {
-      execSync('npm install --ignore-scripts', {
-        ...execOptions,
-        cwd: temporaryDirectory,
-        timeout: 300_000,
-      });
-    }
+    installUntrustedProject(temporaryDirectory);
   } catch {
-    // Fallback: try npm install without lockfile
-    try {
-      execSync('npm install --ignore-scripts', {
-        ...execOptions,
-        cwd: temporaryDirectory,
-        timeout: 300_000,
-      });
-    } catch {
-      log(
-        chalk.yellow(
-          'Warning: dependency installation failed. Results may be incomplete.',
-        ),
-      );
-    }
+    log(
+      chalk.yellow(
+        'Warning: dependency installation failed. Results may be incomplete.',
+      ),
+    );
   }
 
   return temporaryDirectory;

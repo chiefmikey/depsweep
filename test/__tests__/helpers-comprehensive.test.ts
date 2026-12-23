@@ -1066,6 +1066,17 @@ describe('getParentPackageDownloads', () => {
     expect(result).toBeNull();
   });
 
+  it('never looks up downloads for a private project', async () => {
+    (fs.readFile as jest.Mock).mockResolvedValueOnce(
+      JSON.stringify({ name: 'my-package', private: true }),
+    );
+    const fetchMock = require('node-fetch').default;
+
+    const result = await getParentPackageDownloads('/project/package.json');
+    expect(result).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('returns null when getDownloadStatsFromNpm returns null', async () => {
     (fs.readFile as jest.Mock).mockResolvedValueOnce(
       JSON.stringify({ name: 'my-package' }),

@@ -17,6 +17,8 @@ export const MESSAGES = {
   monorepoDetected: '\nMonorepo detected, using root package.json',
   monorepoWorkspaceDetected: '\nMonorepo workspace package detected',
   noChangesMade: 'No changes made',
+  noNodeModules:
+    'node_modules not found: install dependencies first for accurate results',
   noPackageJson: 'No package.json found',
   noUnusedDependencies: 'No unused dependencies found',
   promptRemove: 'Do you want to remove these unused dependencies? (y/N) ',
@@ -114,17 +116,8 @@ export const PROTECTED_DEPENDENCIES = {
     'swc',
   ],
 
-  // Database and ORM
-  DATABASE: [
-    'mongoose',
-    'sequelize',
-    'prisma',
-    'typeorm',
-    'knex',
-    'bookshelf',
-    'objection',
-    'drizzle-orm',
-  ],
+  // Database and ORM (the prisma CLI runs without being imported)
+  DATABASE: ['prisma'],
 
   // Development server and hot reload
   DEV_SERVER: [
@@ -140,17 +133,7 @@ export const PROTECTED_DEPENDENCIES = {
   ],
 
   // Development utilities
-  DEV_UTILITIES: [
-    'rimraf',
-    'del',
-    'chalk',
-    'ora',
-    'cli-progress',
-    'commander',
-    'yargs',
-    'inquirer',
-    'enquirer',
-  ],
+  DEV_UTILITIES: ['rimraf', 'del'],
 
   // Framework core packages (these are often imported indirectly)
   FRAMEWORK_CORE: [
@@ -169,31 +152,6 @@ export const PROTECTED_DEPENDENCIES = {
     'inferno',
   ],
 
-  // HTTP and API
-  HTTP_API: [
-    'express',
-    'koa',
-    'fastify',
-    'hapi',
-    'axios',
-    'fetch',
-    'node-fetch',
-    'got',
-    'request',
-    'superagent',
-  ],
-
-  // Internationalization
-  I18N: [
-    'react-i18next',
-    'vue-i18n',
-    'ngx-translate',
-    'next-i18next',
-    'nuxt-i18n',
-    'i18next',
-    'intl',
-  ],
-
   // Package management and bundling
   PACKAGE_MANAGEMENT: [
     'webpack-cli',
@@ -205,44 +163,6 @@ export const PROTECTED_DEPENDENCIES = {
     'parcel-bundler',
     'metro',
     'fusebox',
-  ],
-
-  // Routing
-  ROUTING: [
-    'react-router',
-    'vue-router',
-    '@angular/router',
-    'next/router',
-    'nuxt/router',
-    'svelte-routing',
-    'solid-router',
-  ],
-
-  // Security and validation
-  SECURITY: [
-    'helmet',
-    'cors',
-    'express-rate-limit',
-    'express-validator',
-    'joi',
-    'yup',
-    'zod',
-    'ajv',
-    'json-schema',
-  ],
-
-  // State management
-  STATE_MANAGEMENT: [
-    'redux',
-    'mobx',
-    'zustand',
-    'recoil',
-    'jotai',
-    'valtio',
-    'pinia',
-    'vuex',
-    'ngrx',
-    'akita',
   ],
 
   // CSS and styling tools

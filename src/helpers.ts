@@ -5,11 +5,13 @@ import path from 'node:path';
 
 import { parse } from '@babel/parser';
 import traverse, { type NodePath } from '@babel/traverse';
-import type {
-  CallExpression,
-  ImportDeclaration,
-  TSExternalModuleReference,
-  TSImportType,
+import {
+  type CallExpression,
+  type ImportDeclaration,
+  type Node,
+  traverseFast,
+  type TSExternalModuleReference,
+  type TSImportType,
 } from '@babel/types';
 import chalk from 'chalk';
 import { isBinaryFileSync } from 'isbinaryfile';
@@ -46,6 +48,166 @@ export function isConfigFile(filePath: string): boolean {
     filename === FILE_PATTERNS.PACKAGE_JSON ||
     FILE_PATTERNS.CONFIG_REGEX.test(filename)
   );
+}
+
+// ---------------------------------------------------------------------------
+// The text of a file that package names are matched against
+// ---------------------------------------------------------------------------
+
+const CODE_EXTENSIONS = new Set([
+  '.cjs',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.mts',
+  '.ts',
+  '.tsx',
+]);
+const PROSE_EXTENSIONS = new Set(['.markdown', '.md', '.rst', '.txt']);
+// Only consulted for files without an extension.
+const PROSE_BASENAME =
+  /^(?:authors|changelog|changes|contributing|contributors|copying|history|licen[cs]e|notice|readme)/iu;
+const TASK_RUNNER_FILE = /^(?:gulpfile|gruntfile|karma\.conf)/iu;
+const IMPORT_PREFIXES = [
+  String.raw`\bfrom\s*`,
+  String.raw`\bimport\s*(?:\(\s*)?`,
+  String.raw`\brequire(?:\.resolve)?\s*\(\s*`,
+  String.raw`<reference\s+types\s*=\s*`,
+];
+const COMMENT_PRAGMA =
+  /@(?:jest-environment|jsxImportSource|vitest-environment)/u;
+
+/** Module names in import-like forms, wherever they appear in the text. */
+function importSpecifiers(text: string): string[] {
+  return IMPORT_PREFIXES.flatMap((prefix) => {
+    // eslint-disable-next-line security/detect-non-literal-regexp -- built from the constant prefixes above
+    const form = new RegExp(`${prefix}["'\`]([^\\s"'\`]+)["'\`]`, 'gu');
+    return Array.from(text.matchAll(form), (match) => match[1] ?? '');
+  });
+}
+
+function parseLoosely(content: string): ReturnType<typeof parse> {
+  return parse(content, {
+    errorRecovery: true,
+    plugins: ['typescript', 'jsx', 'decorators-legacy', 'exportDefaultFrom'],
+    sourceType: 'unambiguous',
+  });
+}
+
+/** The strings in a syntax node that can name a package. */
+function nodeStrings(node: Node): string[] {
+  if (node.type === 'StringLiteral' || node.type === 'DirectiveLiteral') {
+    return [node.value];
+  }
+  if (node.type === 'TemplateElement') {
+    return [node.value.cooked ?? node.value.raw];
+  }
+  if (node.type === 'RegExpLiteral') {
+    return [node.pattern.replaceAll(String.raw`\/`, '/')];
+  }
+  if (
+    (node.type === 'ObjectProperty' || node.type === 'ObjectMethod') &&
+    !node.computed &&
+    node.key.type === 'Identifier'
+  ) {
+    return [node.key.name];
+  }
+  return [];
+}
+
+// Splits webpack loader chains ("style-loader!css-loader!./a.css").
+function joinStrings(strings: string[]): string {
+  return strings
+    .flatMap((value) =>
+      value.includes('!') && !/\s/u.test(value)
+        ? [value, ...value.split('!')]
+        : [value],
+    )
+    .join('\n');
+}
+
+/**
+ * The parts of a source file that can refer to a package: string-like values,
+ * object keys and import-like comments, but not identifiers or prose.
+ * Returns null when the file cannot be parsed.
+ */
+function extractCodeText(content: string): string | null {
+  try {
+    const ast = parseLoosely(content);
+    const strings: string[] = [];
+    traverseFast(ast, (node) => {
+      strings.push(...nodeStrings(node));
+    });
+    for (const comment of ast.comments ?? []) {
+      strings.push(
+        ...importSpecifiers(comment.value),
+        ...comment.value
+          .split('\n')
+          .filter((line) => COMMENT_PRAGMA.test(line)),
+      );
+    }
+    return joinStrings(strings);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Module names referenced from comments, such as JSDoc `import('x')` and
+ * `@import {T} from 'x'`.
+ */
+export function commentSpecifiers(content: string): string[] {
+  try {
+    return (parseLoosely(content).comments ?? []).flatMap((comment) =>
+      importSpecifiers(comment.value),
+    );
+  } catch {
+    return importSpecifiers(content);
+  }
+}
+
+function isProse(name: string, extension: string): boolean {
+  return extension === ''
+    ? PROSE_BASENAME.test(name)
+    : PROSE_EXTENSIONS.has(extension);
+}
+
+/**
+ * What to search for package names in a file: code strings for JavaScript and
+ * TypeScript, imports and node_modules paths for prose, otherwise everything.
+ */
+export function getSearchText(
+  filePath: string,
+  content: string,
+  looseConfigFiles: boolean,
+  codeTextCache: Map<string, string | null>,
+): string {
+  const name = filePath.split(/[/\\]/u).pop() ?? filePath;
+  if (
+    looseConfigFiles &&
+    (TASK_RUNNER_FILE.test(name) || isConfigFile(filePath))
+  ) {
+    return content;
+  }
+
+  const dot = name.lastIndexOf('.');
+  const extension = dot > 0 ? name.slice(dot).toLowerCase() : '';
+  if (isProse(name, extension)) {
+    const modulePaths = content.match(/node_modules\/[^\s"'`)]+/gu) ?? [];
+    return joinStrings([...importSpecifiers(content), ...modulePaths]);
+  }
+
+  if (!CODE_EXTENSIONS.has(extension)) {
+    return content;
+  }
+
+  let codeText = codeTextCache.get(filePath);
+  if (codeText === undefined) {
+    codeText = extractCodeText(content);
+    codeTextCache.set(filePath, codeText);
+  }
+  return codeText ?? content;
 }
 
 // Type definitions and patterns for dependency matching

@@ -13,6 +13,8 @@ import { join } from 'node:path';
 
 import { LRUCache } from 'lru-cache';
 
+import { getSearchText } from './helpers.js';
+
 // Enhanced caching with TTL and size limits
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- cache stores any non-nullish value
 export class OptimizedCache<T extends {}> {
@@ -173,6 +175,7 @@ export class OptimizedDependencyAnalyzer {
     600_000,
   ); // 10 minutes TTL
   private filePatternCache = new OptimizedCache<RegExp[]>(500, 300_000); // 5 minutes TTL
+  private codeTextCache = new Map<string, string | null>();
 
   // Optimized pattern matching with compiled regex caching
   public getCompiledPatterns(dependency: string): RegExp[] {
@@ -220,10 +223,12 @@ export class OptimizedDependencyAnalyzer {
     filePath: string,
     // context is accepted but unused here — kept for call-site API compatibility
     // with the real isDependencyUsedInFile in helpers.ts, which does use it.
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- intentionally unused parameter
     _context: unknown,
+    // Short names (bin names, plugin suffixes) appear as bare identifiers in
+    // config files, so those lookups match config files loosely.
+    looseConfigFiles = false,
   ): Promise<boolean> {
-    const cacheKey = `usage:${dependency}:${filePath}`;
+    const cacheKey = `usage:${looseConfigFiles}:${dependency}:${filePath}`;
     const cached = this.analysisCache.get(cacheKey);
     if (cached !== undefined) {
       return cached;
@@ -245,13 +250,12 @@ export class OptimizedDependencyAnalyzer {
         return false;
       }
 
-      // Use compiled patterns for efficient matching
-      // Reset lastIndex before each test() — g flag advances it across calls
-      const patterns = this.getCompiledPatterns(dependency);
-      const isUsed = patterns.some((pattern) => {
-        pattern.lastIndex = 0;
-        return pattern.test(content);
-      });
+      const isUsed = this.matchesContent(
+        dependency,
+        filePath,
+        content,
+        looseConfigFiles,
+      );
 
       this.analysisCache.set(cacheKey, isUsed);
       return isUsed;
@@ -269,6 +273,7 @@ export class OptimizedDependencyAnalyzer {
     // (kept for call-site API compatibility with helpers.ts's real version)
     context: unknown,
     onProgress?: (processed: number, total: number) => void,
+    looseConfigFiles = false,
   ): Promise<string[]> {
     const results: string[] = [];
 
@@ -287,6 +292,7 @@ export class OptimizedDependencyAnalyzer {
           dependency,
           file,
           context,
+          looseConfigFiles,
         );
         return isUsed ? file : null;
       });
@@ -311,6 +317,7 @@ export class OptimizedDependencyAnalyzer {
     this.analysisCache.clear();
     this.dependencyGraphCache.clear();
     this.filePatternCache.clear();
+    this.codeTextCache.clear();
   }
 
   public getCacheStats(): {
@@ -338,6 +345,25 @@ export class OptimizedDependencyAnalyzer {
       dependencyGraph: this.dependencyGraphCache.getStats(),
       filePatterns: this.filePatternCache.getStats(),
     };
+  }
+
+  private matchesContent(
+    dependency: string,
+    filePath: string,
+    content: string,
+    looseConfigFiles: boolean,
+  ): boolean {
+    const text = getSearchText(
+      filePath,
+      content,
+      looseConfigFiles,
+      this.codeTextCache,
+    );
+    return this.getCompiledPatterns(dependency).some((pattern) => {
+      // the g flag advances lastIndex across calls
+      pattern.lastIndex = 0;
+      return pattern.test(text);
+    });
   }
 }
 

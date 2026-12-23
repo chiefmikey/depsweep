@@ -3,7 +3,7 @@
 // Phase 3 lint cleanup complete: all src files now pass eslint with 0 errors, 0 warnings.
 
 import { execSync, type ExecSyncOptions } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,7 +55,7 @@ const activeSpinner: Ora | null = null;
 let activeProgressBar: cliProgress.SingleBar | null = null;
 let activeReadline: Awaited<ReturnType<typeof createInterface>> | null = null;
 
-function cleanup(): void {
+function cleanup(exitCode = 0): void {
   if (activeSpinner !== null) {
     activeSpinner.stop();
   }
@@ -67,12 +67,29 @@ function cleanup(): void {
   }
   // Only exit if not in test environment
   if (process.env.NODE_ENV !== 'test') {
-    process.exit(0);
+    process.exit(exitCode);
   }
 }
 
 function isValidPackageName(name: string): boolean {
   return FILE_PATTERNS.PACKAGE_NAME_REGEX.test(name);
+}
+
+// Comma-separated option values, as Commander passes them
+function parseList(value: unknown): string[] {
+  return typeof value === 'string'
+    ? value
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    : [];
+}
+
+// A function of its own: assigning inside main() trips require-atomic-updates.
+function setFailureExitCode(unused: string[]): void {
+  if (unused.length > 0) {
+    process.exitCode = 1;
+  }
 }
 
 // Handler for removing unused dependencies
@@ -295,8 +312,13 @@ async function main(): Promise<void> {
   try {
     performanceMonitor.startTimer('totalExecution');
     // Add signal handlers at the start of main
-    process.on('SIGINT', cleanup);
-    process.on('SIGTERM', cleanup);
+    // signal listeners receive the signal name, which is not an exit code
+    process.on('SIGINT', () => {
+      cleanup();
+    });
+    process.on('SIGTERM', () => {
+      cleanup();
+    });
 
     // Set up Commander FIRST to parse arguments before resolving project
     const depsweepVersion = await getDepsweepVersion();
@@ -329,6 +351,10 @@ async function main(): Promise<void> {
       .option('-i, --ignore <paths>', 'patterns to ignore during scanning')
       .option('-m, --measure-impact', 'measure unused dependency impact')
       .option('-d, --dry-run', 'run without making changes')
+      .option(
+        '--fail-on-unused',
+        'exit with code 1 when unused dependencies are found',
+      )
       .option('-n, --no-progress', 'disable the progress bar')
       .option('--json', 'output results as JSON')
       .option('-o, --output <file>', 'write results to file')
@@ -370,6 +396,11 @@ async function main(): Promise<void> {
       console.log = (): void => {};
     }
 
+    // A CI check only reports: it never prompts or removes
+    if (options.failOnUnused === true) {
+      options.dryRun = true;
+    }
+
     // Determine project directory: remote (owner/repo) or local
     const [target] = program.args;
     const isRemote = target !== undefined && /^[\w.-]+\/[\w.-]+$/u.test(target);
@@ -388,7 +419,8 @@ async function main(): Promise<void> {
       projectDirectory = path.dirname(packageJsonPath);
     }
 
-    const context = await getPackageContext(packageJsonPath);
+    const ignoreList = parseList(options.ignore);
+    const context = await getPackageContext(packageJsonPath, ignoreList);
     const packageManager = await detectPackageManager(projectDirectory);
 
     const packageJsonString = (await readFile(packageJsonPath, 'utf8')) ?? '{}';
@@ -415,6 +447,15 @@ async function main(): Promise<void> {
 
     const dependencies = await getDependencies(packageJsonPath);
     dependencies.sort(customSort);
+
+    // stderr keeps --json output clean; remote scans warn about installs themselves
+    if (
+      !isRemote &&
+      dependencies.length > 0 &&
+      !existsSync(path.join(projectDirectory, FILE_PATTERNS.NODE_MODULES))
+    ) {
+      console.warn(chalk.yellow(MESSAGES.noNodeModules));
+    }
 
     // Early exit for JSON mode with 0 dependencies (e.g., monorepo root)
     if (dependencies.length === 0 && options.json === true) {
@@ -448,11 +489,6 @@ async function main(): Promise<void> {
     }
 
     // Filter out any file you don't want to count (e.g., binaries):
-    /* eslint-disable @typescript-eslint/no-unsafe-type-assertion */
-    const ignoreList = Array.isArray(options.ignore)
-      ? (options.ignore as string[])
-      : [];
-    /* eslint-enable @typescript-eslint/no-unsafe-type-assertion */
     const allFiles = await getSourceFiles(projectDirectory, ignoreList);
     const filteredFiles = [];
     for (const file of allFiles) {
@@ -465,34 +501,7 @@ async function main(): Promise<void> {
     const sourceFiles = filteredFiles;
     const topLevelDeps = new Set(dependencies);
 
-    const safeUnused: string[] = [];
-
-    // Add user-specified safe dependencies to safeUnused
-    if (options.safe !== undefined) {
-      // Parse comma-separated safe dependencies; options.safe is `any` from Commander opts()
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- Commander opts() returns Record<string, any>
-      const rawSafe = options.safe;
-      let safeDeps: string[];
-      if (Array.isArray(rawSafe)) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- rawSafe is any[]; Commander always passes string arrays for multi-value options
-        safeDeps = rawSafe as string[];
-      } else if (typeof rawSafe === 'string') {
-        safeDeps = rawSafe
-          .split(',')
-          .map((dep: string) => dep.trim())
-          .filter((dep: string) => dep.length > 0);
-      } else {
-        safeDeps = [];
-      }
-
-      /* eslint-disable max-depth */
-      for (const safeDep of safeDeps) {
-        if (!safeUnused.includes(safeDep)) {
-          safeUnused.push(safeDep);
-        }
-      }
-      /* eslint-enable max-depth */
-    }
+    const safeListed = parseList(options.safe);
 
     // Update totalAnalysisSteps to include subdependencies and files
     const totalAnalysisSteps = dependencies.length * sourceFiles.length;
@@ -607,39 +616,41 @@ async function main(): Promise<void> {
     });
 
     // Finalize the unused dependencies to account for those
-    // used only by other unused dependencies
-    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- defined after main() for organization
-    unusedDependencies = finalizeUnusedDependencies(
-      unusedDependencies,
-      depInfoMap,
-      dependencies,
-    );
+    // used only by other unused dependencies.
+    // --safe packages stay installed, so whatever they require stays too.
+    const isSafeListed = (dep: string): boolean => safeListed.includes(dep);
+    unusedDependencies = [
+      ...unusedDependencies.filter((dep) => isSafeListed(dep)),
+      // eslint-disable-next-line @typescript-eslint/no-use-before-define -- defined after main() for organization
+      ...finalizeUnusedDependencies(
+        unusedDependencies.filter((dep) => !isSafeListed(dep)),
+        depInfoMap,
+        dependencies.filter((dep) => !isSafeListed(dep)),
+      ),
+    ];
 
     // Sort unused dependencies alphabetically
     unusedDependencies.sort(customSort);
 
-    // Sort safeUnused dependencies alphabetically
-    safeUnused.sort(customSort);
-
-    // SAFETY SYSTEM: Separate truly unused from protected dependencies
-    // Protected dependencies are critical packages that should never be removed
+    // SAFETY SYSTEM: Separate truly unused from held-back dependencies
+    // Held back: --safe entries always, protected ones unless --aggressive
     const protectedUnused: string[] = [];
     const trulyUnused: string[] = [];
 
     for (const dep of unusedDependencies) {
-      const isProtected = isProtectedDependency(dep);
-      const isAggressive = options.aggressive === true;
-      if (isProtected && !isAggressive) {
-        protectedUnused.push(dep);
-        safeUnused.push(dep);
-      } else {
-        trulyUnused.push(dep);
-      }
+      const isHeldBack =
+        safeListed.includes(dep) ||
+        (isProtectedDependency(dep) && options.aggressive !== true);
+      (isHeldBack ? protectedUnused : trulyUnused).push(dep);
     }
 
-    // Update unusedDependencies to only include truly unused (non-protected)
-    // When aggressive flag is set, this includes protected dependencies
+    // Only these may be removed
     unusedDependencies = trulyUnused;
+
+    // Set before reporting; the process exits with it once the report is out.
+    if (options.failOnUnused === true) {
+      setFailureExitCode(unusedDependencies);
+    }
 
     // === JSON OUTPUT MODE ===
     if (options.json === true) {
@@ -658,28 +669,14 @@ async function main(): Promise<void> {
       return;
     }
 
-    // Determine which deps were user-safe-listed (vs auto-protected)
-    // options.safe is any from Commander; parse into a typed list for safe comparison
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- Commander opts() returns Record<string, any>
-    const rawSafeOpt = options.safe;
-
-    /* eslint-disable no-nested-ternary, unicorn/no-nested-ternary, @typescript-eslint/no-unsafe-type-assertion */
-    const safeListed: string[] = Array.isArray(rawSafeOpt)
-      ? (rawSafeOpt as string[])
-      : typeof rawSafeOpt === 'string'
-        ? [rawSafeOpt]
-        : [];
-    /* eslint-enable no-nested-ternary, unicorn/no-nested-ternary, @typescript-eslint/no-unsafe-type-assertion */
-
     // Show results and handle package removal
-    if (unusedDependencies.length === 0 && safeUnused.length === 0) {
+    if (unusedDependencies.length === 0 && protectedUnused.length === 0) {
       console.log(chalk.green(MESSAGES.noUnusedDependencies));
-    } else if (unusedDependencies.length === 0 && safeUnused.length > 0) {
+    } else if (unusedDependencies.length === 0) {
       console.log(chalk.bold(MESSAGES.unusedFound));
-      for (const dep of safeUnused) {
-        const isSafeListed = safeListed.includes(dep);
+      for (const dep of protectedUnused) {
         console.log(
-          chalk.blue(`- ${dep} [${isSafeListed ? 'safe' : 'protected'}]`),
+          chalk.blue(`- ${dep} [${isSafeListed(dep) ? 'safe' : 'protected'}]`),
         );
       }
       logNewlines(2); // replaces console.log('\n\n')
@@ -689,10 +686,9 @@ async function main(): Promise<void> {
       for (const dep of unusedDependencies) {
         console.log(chalk.yellow(`- ${dep}`));
       }
-      for (const dep of safeUnused) {
-        const isSafeListed = safeListed.includes(dep);
+      for (const dep of protectedUnused) {
         console.log(
-          chalk.blue(`- ${dep} [${isSafeListed ? 'safe' : 'protected'}]`),
+          chalk.blue(`- ${dep} [${isSafeListed(dep) ? 'safe' : 'protected'}]`),
         );
       }
       logNewlines();
@@ -772,7 +768,7 @@ async function main(): Promise<void> {
       console.log = savedConsoleLog;
     }
     console.error(chalk.red(MESSAGES.fatalError), error);
-    cleanup();
+    cleanup(1);
     process.exit(1);
   } finally {
     // Clean up isolated clone directory
@@ -807,8 +803,8 @@ async function init(): Promise<void> {
     setupSignalHandlers();
     await main();
   } catch (error) {
-    cleanup();
     console.error(chalk.red(MESSAGES.unexpected), error);
+    cleanup(1);
     process.exit(1);
   }
 }

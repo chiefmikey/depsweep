@@ -85,13 +85,9 @@ function parseList(value: unknown): string[] {
     : [];
 }
 
-// Protected (even with --aggressive) and --safe entries do not fail a CI check.
-function setFailureExitCode(unused: string[], safeListed: string[]): void {
-  if (
-    unused.some(
-      (dep) => !isProtectedDependency(dep) && !safeListed.includes(dep),
-    )
-  ) {
+// A function of its own: assigning inside main() trips require-atomic-updates.
+function setFailureExitCode(unused: string[]): void {
+  if (unused.length > 0) {
     process.exitCode = 1;
   }
 }
@@ -505,11 +501,7 @@ async function main(): Promise<void> {
     const sourceFiles = filteredFiles;
     const topLevelDeps = new Set(dependencies);
 
-    const safeUnused: string[] = [];
-
-    // Add user-specified safe dependencies to safeUnused
     const safeListed = parseList(options.safe);
-    safeUnused.push(...new Set(safeListed));
 
     // Update totalAnalysisSteps to include subdependencies and files
     const totalAnalysisSteps = dependencies.length * sourceFiles.length;
@@ -635,32 +627,24 @@ async function main(): Promise<void> {
     // Sort unused dependencies alphabetically
     unusedDependencies.sort(customSort);
 
-    // Sort safeUnused dependencies alphabetically
-    safeUnused.sort(customSort);
-
-    // SAFETY SYSTEM: Separate truly unused from protected dependencies
-    // Protected dependencies are critical packages that should never be removed
+    // SAFETY SYSTEM: Separate truly unused from held-back dependencies
+    // Held back: --safe entries always, protected ones unless --aggressive
     const protectedUnused: string[] = [];
     const trulyUnused: string[] = [];
 
     for (const dep of unusedDependencies) {
-      const isProtected = isProtectedDependency(dep);
-      const isAggressive = options.aggressive === true;
-      if (isProtected && !isAggressive) {
-        protectedUnused.push(dep);
-        safeUnused.push(dep);
-      } else {
-        trulyUnused.push(dep);
-      }
+      const isHeldBack =
+        safeListed.includes(dep) ||
+        (isProtectedDependency(dep) && options.aggressive !== true);
+      (isHeldBack ? protectedUnused : trulyUnused).push(dep);
     }
 
-    // Update unusedDependencies to only include truly unused (non-protected)
-    // When aggressive flag is set, this includes protected dependencies
+    // Only these may be removed
     unusedDependencies = trulyUnused;
 
     // Set before reporting; the process exits with it once the report is out.
     if (options.failOnUnused === true) {
-      setFailureExitCode(unusedDependencies, safeListed);
+      setFailureExitCode(unusedDependencies);
     }
 
     // === JSON OUTPUT MODE ===
@@ -681,11 +665,11 @@ async function main(): Promise<void> {
     }
 
     // Show results and handle package removal
-    if (unusedDependencies.length === 0 && safeUnused.length === 0) {
+    if (unusedDependencies.length === 0 && protectedUnused.length === 0) {
       console.log(chalk.green(MESSAGES.noUnusedDependencies));
-    } else if (unusedDependencies.length === 0 && safeUnused.length > 0) {
+    } else if (unusedDependencies.length === 0) {
       console.log(chalk.bold(MESSAGES.unusedFound));
-      for (const dep of safeUnused) {
+      for (const dep of protectedUnused) {
         const isSafeListed = safeListed.includes(dep);
         console.log(
           chalk.blue(`- ${dep} [${isSafeListed ? 'safe' : 'protected'}]`),
@@ -698,7 +682,7 @@ async function main(): Promise<void> {
       for (const dep of unusedDependencies) {
         console.log(chalk.yellow(`- ${dep}`));
       }
-      for (const dep of safeUnused) {
+      for (const dep of protectedUnused) {
         const isSafeListed = safeListed.includes(dep);
         console.log(
           chalk.blue(`- ${dep} [${isSafeListed ? 'safe' : 'protected'}]`),

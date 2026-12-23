@@ -3,9 +3,16 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 import { isProtectedDependency } from '../../src/constants.js';
 import {
@@ -415,5 +422,49 @@ describe('must stay used', () => {
     await expect(
       findUnused([dependency], { [file]: content }),
     ).resolves.toEqual([]);
+  });
+});
+
+describe('--safe', () => {
+  it('never removes a safe-listed package', () => {
+    const root = makeProject(['left-pad', 'right-pad', 'typescript']);
+    // a stand-in npm that only records what it was asked to do
+    const bin = makeProject([], {
+      npm: '#!/bin/sh\necho "$@" > "$STUB_LOG"\n',
+    });
+    chmodSync(join(bin, 'npm'), 0o755);
+    const log = join(bin, 'npm.log');
+
+    const { stdout } = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        '--no-progress',
+        '--aggressive',
+        '--safe',
+        'left-pad,typescript,not-a-dependency',
+      ],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        input: 'y\n',
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH}`,
+          STUB_LOG: log,
+        },
+      },
+    );
+
+    expect(readFileSync(log, 'utf8').trim()).toBe('uninstall right-pad');
+    expect(stdout.match(/- left-pad/g)).toHaveLength(1);
+    expect(stdout).toContain('- left-pad [safe]');
+    expect(stdout).not.toContain('not-a-dependency');
+
+    const report = JSON.parse(
+      runCli(root, '--json', '--safe', 'left-pad').stdout,
+    ) as { protectedDependencies: string[]; unusedDependencies: string[] };
+    expect(report.unusedDependencies).toEqual(['right-pad']);
+    expect(report.protectedDependencies).toContain('left-pad');
   });
 });

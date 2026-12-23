@@ -682,11 +682,14 @@ function checkToolConfigFiles(
   sourceFiles: string[],
   projectRoot: string,
 ): string[] {
-  const globs = TOOL_CONFIG_FILES.get(dependency);
-  if (globs === undefined) {
-    return [];
-  }
-  const isToolConfig = picomatch([...globs], { dot: true });
+  // By convention a tool's config carries its name, wherever it is kept.
+  const name = path.posix.basename(dependency);
+  const globs = [
+    `**/{,.}${name}.config.*`,
+    `**/.${name}rc{,.*}`,
+    ...(TOOL_CONFIG_FILES.get(dependency) ?? []),
+  ];
+  const isToolConfig = picomatch(globs, { dot: true });
   const found = sourceFiles.find((file) =>
     isToolConfig(path.relative(projectRoot, file).split(path.sep).join('/')),
   );
@@ -843,9 +846,18 @@ async function readEslintConfigs(
       file: path.join(context.projectRoot, FILE_PATTERNS.PACKAGE_JSON),
     });
   }
+  // A shared config (eslint-config-x, @scope/eslint-plugin) can keep its rules in any file.
+  const isSharedConfig =
+    isRecord(rawPkgConfig) &&
+    typeof rawPkgConfig.name === 'string' &&
+    rawPkgConfig.name.includes('eslint');
   const configFiles = sourceFiles.filter((f) => {
     const base = path.basename(f);
-    return base.startsWith('eslint.config') || base.startsWith('.eslintrc');
+    return (
+      base.startsWith('eslint.config') ||
+      base.startsWith('.eslintrc') ||
+      (isSharedConfig && /\.(?:[cm]?[jt]s|json|ya?ml)$/u.test(base))
+    );
   });
   for (const file of configFiles) {
     const content =

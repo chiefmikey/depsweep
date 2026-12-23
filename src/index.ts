@@ -616,13 +616,18 @@ async function main(): Promise<void> {
     });
 
     // Finalize the unused dependencies to account for those
-    // used only by other unused dependencies
-    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- defined after main() for organization
-    unusedDependencies = finalizeUnusedDependencies(
-      unusedDependencies,
-      depInfoMap,
-      dependencies,
-    );
+    // used only by other unused dependencies.
+    // --safe packages stay installed, so whatever they require stays too.
+    const isSafeListed = (dep: string): boolean => safeListed.includes(dep);
+    unusedDependencies = [
+      ...unusedDependencies.filter((dep) => isSafeListed(dep)),
+      // eslint-disable-next-line @typescript-eslint/no-use-before-define -- defined after main() for organization
+      ...finalizeUnusedDependencies(
+        unusedDependencies.filter((dep) => !isSafeListed(dep)),
+        depInfoMap,
+        dependencies.filter((dep) => !isSafeListed(dep)),
+      ),
+    ];
 
     // Sort unused dependencies alphabetically
     unusedDependencies.sort(customSort);
@@ -670,9 +675,8 @@ async function main(): Promise<void> {
     } else if (unusedDependencies.length === 0) {
       console.log(chalk.bold(MESSAGES.unusedFound));
       for (const dep of protectedUnused) {
-        const isSafeListed = safeListed.includes(dep);
         console.log(
-          chalk.blue(`- ${dep} [${isSafeListed ? 'safe' : 'protected'}]`),
+          chalk.blue(`- ${dep} [${isSafeListed(dep) ? 'safe' : 'protected'}]`),
         );
       }
       logNewlines(2); // replaces console.log('\n\n')
@@ -683,9 +687,8 @@ async function main(): Promise<void> {
         console.log(chalk.yellow(`- ${dep}`));
       }
       for (const dep of protectedUnused) {
-        const isSafeListed = safeListed.includes(dep);
         console.log(
-          chalk.blue(`- ${dep} [${isSafeListed ? 'safe' : 'protected'}]`),
+          chalk.blue(`- ${dep} [${isSafeListed(dep) ? 'safe' : 'protected'}]`),
         );
       }
       logNewlines();

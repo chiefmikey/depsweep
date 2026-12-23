@@ -426,6 +426,15 @@ describe('must stay used', () => {
 });
 
 describe('--safe', () => {
+  it('keeps the types of a safe-listed package', () => {
+    const root = makeProject(['left-pad', '@types/left-pad']);
+    const report = JSON.parse(
+      runCli(root, '--json', '--safe', 'left-pad').stdout,
+    ) as { protectedDependencies: string[]; unusedDependencies: string[] };
+    expect(report.unusedDependencies).toEqual([]);
+    expect(report.protectedDependencies).toEqual(['left-pad']);
+  });
+
   it('never removes a safe-listed package', () => {
     const root = makeProject(['left-pad', 'right-pad', 'typescript']);
     // a stand-in npm that only records what it was asked to do
@@ -539,6 +548,24 @@ describe('implicit usage', () => {
   });
 });
 
+describe('config files named after a tool', () => {
+  it.each([
+    ['eslint-remote-tester', 'test/eslint-remote-tester.config.js'],
+    ['@acme/sweeper', '.sweeperrc.json'],
+    ['sweeper', '.sweeperrc'],
+  ])('finds %s by %s', async (dependency, file) => {
+    await expect(findUnused([dependency], { [file]: '{}\n' })).resolves.toEqual(
+      [],
+    );
+  });
+
+  it('does not match a longer tool name', async () => {
+    await expect(
+      findUnused(['sweeper'], { 'sweeper-pro.config.js': '{}\n' }),
+    ).resolves.toEqual(['sweeper']);
+  });
+});
+
 describe('ESLint short names', () => {
   const flagged = (dependency: string, files: Record<string, string>) =>
     findUnused(['eslint', dependency], files).then((unused) =>
@@ -552,6 +579,16 @@ describe('ESLint short names', () => {
           "import js from '@eslint/js';\nexport default [js];\n",
       }),
     ).resolves.toBe(true);
+  });
+
+  it('reads every file of a shared config package', async () => {
+    await expect(
+      findUnused(
+        ['eslint', 'eslint-plugin-react'],
+        { 'rules/react.js': "module.exports = { plugins: ['react'] };\n" },
+        { name: 'eslint-config-acme' },
+      ),
+    ).resolves.not.toContain('eslint-plugin-react');
   });
 
   it.each([

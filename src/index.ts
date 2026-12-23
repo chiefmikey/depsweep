@@ -279,15 +279,7 @@ function cloneAndInstall(
   }
 
   log(chalk.blue('Installing dependencies...'));
-  try {
-    installUntrustedProject(temporaryDirectory);
-  } catch {
-    log(
-      chalk.yellow(
-        'Warning: dependency installation failed. Results may be incomplete.',
-      ),
-    );
-  }
+  installUntrustedProject(temporaryDirectory);
 
   return temporaryDirectory;
 }

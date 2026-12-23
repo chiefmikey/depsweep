@@ -12,9 +12,16 @@ const INSTALL_COMMAND =
 export function installUntrustedProject(directory: string): void {
   // A project .npmrc can point npm at a program or a registry of its choosing
   rmSync(path.join(directory, '.npmrc'), { force: true });
-  execSync(INSTALL_COMMAND, {
-    cwd: directory,
-    stdio: 'pipe',
-    timeout: 300_000,
-  });
+  try {
+    execSync(INSTALL_COMMAND, {
+      cwd: directory,
+      stdio: 'pipe',
+      timeout: 300_000,
+    });
+  } catch {
+    // stderr, so it still shows under --json, where stdout is silenced
+    process.stderr.write(
+      'Warning: dependency installation failed. Results may be incomplete.\n',
+    );
+  }
 }

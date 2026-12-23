@@ -69,12 +69,19 @@ JSON mode only reports: it never prompts and never removes anything. `--output` 
 | `--ignore <paths>` | `-i`  | Comma-separated patterns to ignore while scanning      |
 | `--measure-impact` | `-m`  | Measure the impact of unused dependencies              |
 | `--dry-run`        | `-d`  | Run without making changes                             |
+| `--fail-on-unused` |       | Exit with code 1 when unused dependencies are found    |
 | `--no-progress`    | `-n`  | Disable the progress bar                               |
 | `--json`           |       | Output results as JSON                                 |
 | `--output <file>`  | `-o`  | Write JSON results to a file                           |
 | `--quick-check`    |       | With `--json -m`, skip transitive size lookup (faster) |
 | `--version`        |       | Display the installed version                          |
 | `--help`           | `-h`  | Display help                                           |
+
+Use it in CI. It prints the report, removes nothing and fails the step when something is unused:
+
+```bash
+npx depsweep --fail-on-unused
+```
 
 ## Protected Dependencies
 

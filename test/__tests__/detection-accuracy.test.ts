@@ -216,6 +216,32 @@ describe('protection', () => {
   });
 });
 
+describe('--fail-on-unused', () => {
+  const dirty = () => makeProject(['left-pad']);
+
+  it('exits 1 after the report, without prompting', () => {
+    const { status, stdout } = runCli(dirty(), '--fail-on-unused');
+    expect(status).toBe(1);
+    expect(stdout).toContain('- left-pad');
+    expect(stdout).not.toContain('Do you want to remove');
+  });
+
+  it('exits 1 for --json and --json --output', () => {
+    const root = dirty();
+    expect(runCli(root, '--fail-on-unused', '--json').status).toBe(1);
+    expect(
+      runCli(root, '--fail-on-unused', '--json', '--output', 'r.json').status,
+    ).toBe(1);
+  });
+
+  it('exits 0 when only protected or safe packages are unused', () => {
+    const root = makeProject(['typescript', 'left-pad']);
+    expect(runCli(root, '--fail-on-unused', '--safe', 'left-pad').status).toBe(
+      0,
+    );
+  });
+});
+
 describe('used packages found in real projects', () => {
   it('warns on stderr when node_modules is missing', () => {
     const { stderr, stdout } = runCli(makeProject(['left-pad']), '--json');

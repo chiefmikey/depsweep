@@ -85,6 +85,17 @@ function parseList(value: unknown): string[] {
     : [];
 }
 
+// Protected (even with --aggressive) and --safe entries do not fail a CI check.
+function setFailureExitCode(unused: string[], safeListed: string[]): void {
+  if (
+    unused.some(
+      (dep) => !isProtectedDependency(dep) && !safeListed.includes(dep),
+    )
+  ) {
+    process.exitCode = 1;
+  }
+}
+
 // Handler for removing unused dependencies
 // eslint-disable-next-line @typescript-eslint/require-await -- removing deps doesn't require await in current code path
 async function removeUnusedDependencies(options: {
@@ -344,6 +355,10 @@ async function main(): Promise<void> {
       .option('-i, --ignore <paths>', 'patterns to ignore during scanning')
       .option('-m, --measure-impact', 'measure unused dependency impact')
       .option('-d, --dry-run', 'run without making changes')
+      .option(
+        '--fail-on-unused',
+        'exit with code 1 when unused dependencies are found',
+      )
       .option('-n, --no-progress', 'disable the progress bar')
       .option('--json', 'output results as JSON')
       .option('-o, --output <file>', 'write results to file')
@@ -383,6 +398,11 @@ async function main(): Promise<void> {
       savedConsoleLog = console.log;
       // eslint-disable-next-line @typescript-eslint/no-empty-function -- intentionally suppress console in JSON mode
       console.log = (): void => {};
+    }
+
+    // A CI check only reports: it never prompts or removes
+    if (options.failOnUnused === true) {
+      options.dryRun = true;
     }
 
     // Determine project directory: remote (owner/repo) or local
@@ -637,6 +657,11 @@ async function main(): Promise<void> {
     // Update unusedDependencies to only include truly unused (non-protected)
     // When aggressive flag is set, this includes protected dependencies
     unusedDependencies = trulyUnused;
+
+    // Set before reporting; the process exits with it once the report is out.
+    if (options.failOnUnused === true) {
+      setFailureExitCode(unusedDependencies, safeListed);
+    }
 
     // === JSON OUTPUT MODE ===
     if (options.json === true) {

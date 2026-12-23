@@ -712,14 +712,13 @@ export async function getParentPackageDownloads(
     }
 
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- narrowed by type checks above
-    const { homepage, name, repository } = packageJson as Record<
-      string,
-      unknown
-    >;
+    const manifest = packageJson as Record<string, unknown>;
+    const { homepage, name, repository } = manifest;
 
-    // Validate name field
-
+    // Validate name field. A private project is not on npm: its name may belong
+    // to someone else's package, whose downloads are not this project's installs.
     if (
+      manifest.private === true ||
       name === null ||
       name === undefined ||
       name === '' ||

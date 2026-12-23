@@ -683,7 +683,7 @@ function checkToolConfigFiles(
   projectRoot: string,
 ): string[] {
   // By convention a tool's config carries its name, wherever it is kept.
-  const name = path.posix.basename(dependency);
+  const name = dependency.split('/').pop() ?? dependency;
   const globs = [
     `**/{,.}${name}.config.*`,
     `**/.${name}rc{,.*}`,

@@ -10,6 +10,7 @@ DepSweep is a command-line tool that finds unused dependencies in Node.js projec
 ## Features
 
 - **Dependency analysis**: finds unused dependencies across JavaScript, TypeScript, JSX and TSX files by parsing them
+- **Multi-package projects**: scans every package of an npm, Yarn, pnpm, Bun or Lerna workspace in one run
 - **Remote scans**: check any public GitHub repository without touching your own checkout
 - **Impact reporting**: estimates the data transfer, energy, carbon and water behind each unused dependency
 - **Safe cleanup**: critical packages are protected, and nothing is removed without your confirmation
@@ -36,13 +37,34 @@ depsweep --help
 
 Without `--dry-run`, DepSweep lists what it found and asks before removing it.
 
+## Multi-Package Projects
+
+Run DepSweep in the root of a workspace and it checks the root and every member package, each against its own `package.json`. Run it inside one package to check only that package.
+
+```bash
+# Every package
+depsweep --dry-run
+
+# Every package except the examples
+depsweep --dry-run --ignore "examples/*"
+
+# One package
+cd packages/core && depsweep --dry-run
+```
+
+Members come from `pnpm-workspace.yaml`, from `workspaces` in `package.json`, or from `lerna.json`.
+
+- A package's dependency counts as used when that package uses it, or when a script or configuration file in the workspace root does. If only a sibling package uses it, it is reported, because the sibling should declare it.
+- A dependency of the root counts as used when anything in the workspace uses it.
+- One confirmation covers the whole workspace. Each dependency is then removed from the package that declares it.
+
 ## Scanning a GitHub Repository
 
 ```bash
 depsweep facebook/react
 ```
 
-Pass `owner/repo` to scan a repository you have not cloned. DepSweep makes a shallow clone in a temporary directory, installs its dependencies with npm (install scripts off, the repository's `.npmrc` ignored), scans it and deletes the clone. A remote scan never removes anything. If npm cannot install a repository (for example one that relies on the `workspace:` protocol), DepSweep warns that results may be incomplete.
+Pass `owner/repo` to scan a repository you have not cloned. DepSweep makes a shallow clone in a temporary directory, installs its dependencies with npm (install scripts off, the repository's `.npmrc` ignored), scans it and deletes the clone. A remote scan never removes anything. If npm cannot install a repository, DepSweep warns that results may be incomplete.
 
 ## JSON Output
 
@@ -58,6 +80,29 @@ depsweep owner/repo --json --measure-impact --output report.json
 ```
 
 JSON mode only reports: it never prompts and never removes anything. `--output` applies together with `--json`.
+
+In a workspace, the top level of the report describes the root package and `workspaces` holds one entry per member:
+
+```json
+{
+  "project": "my-workspace",
+  "packageManager": "pnpm",
+  "totalDependencies": 12,
+  "unusedDependencies": [],
+  "protectedDependencies": ["typescript"],
+  "workspaces": [
+    {
+      "project": "@my/core",
+      "path": "packages/core",
+      "totalDependencies": 4,
+      "unusedDependencies": ["lodash"],
+      "protectedDependencies": []
+    }
+  ],
+  "timestamp": "2026-01-01T00:00:00.000Z",
+  "version": "2.2.0"
+}
+```
 
 ## Options
 

@@ -15,7 +15,10 @@ CLI tool for automated dependency cleanup with environmental impact reporting. S
 
 ## Architecture
 
-- `src/index.ts` — CLI entry, main() with Commander.js, JSON output mode
+- `src/index.ts` — CLI entry, main() with Commander.js, terminal and JSON output, removal
+- `src/scan.ts` — scans one package: files, detection, held-back split; workspace members get a second pass over the root's config files and scripts
+- `src/workspaces.ts` — workspace discovery (pnpm-workspace.yaml, package.json `workspaces`, lerna.json), never outside the root
+- `src/remoteInstall.ts` — installs an untrusted clone with npm, scripts off, manifests rewritten only for the install
 - `src/global-impact.ts` — npm registry metadata fetcher, transitive size resolver, global impact calculator
 - `src/helpers.ts` — Dep analysis (isDependencyUsedInFile w/ AST), formatting, package manager detection
 - `src/utils.ts` — getDependencyInfo, getSourceFiles, AST file scanning
@@ -40,6 +43,7 @@ npm run dev:run        # build + run
 ## Usage Modes
 
 - **Local scan:** `depsweep` (scans current project)
+- **Workspace scan:** in a workspace root, the root plus every member; inside a member, that member only
 - **Remote scan:** `depsweep owner/repo` (clones, installs, scans, cleans up — implicit --dry-run)
 - **JSON output:** `depsweep --json` or `depsweep owner/repo --json --output report.json`
 - **Quick check:** `depsweep --quick-check` (skip transitive dep size resolution for speed)

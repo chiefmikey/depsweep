@@ -58,7 +58,7 @@ jobs:
           IFS=',' read -ra DEP_LIST <<< "$DEPS"
           for dep in "${DEP_LIST[@]}"; do
             dep=$(echo "$dep" | xargs)
-            if [ -n "$dep" ] && ! echo "$dep" | grep -qE '^(@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]+$'; then
+            if [ -n "$dep" ] && ! echo "$dep" | grep -qE '^(@[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]|[a-zA-Z0-9._])[a-zA-Z0-9._-]*$'; then
               echo "::error::Invalid dependency name: $dep"
               exit 1
             fi

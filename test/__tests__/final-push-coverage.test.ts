@@ -6,12 +6,12 @@
  */
 
 // Mock external dependencies
-jest.mock("node:fs/promises", () => ({
+jest.mock('node:fs/promises', () => ({
   readFile: jest.fn(),
   access: jest.fn(),
 }));
 
-jest.mock("node:path", () => ({
+jest.mock('node:path', () => ({
   basename: jest.fn(),
   dirname: jest.fn(),
   join: jest.fn(),
@@ -19,15 +19,15 @@ jest.mock("node:path", () => ({
   relative: jest.fn(),
 }));
 
-jest.mock("find-up", () => ({
+jest.mock('find-up', () => ({
   findUp: jest.fn(),
 }));
 
-jest.mock("../../src/glob.js", () => ({
+jest.mock('../../src/glob.js', () => ({
   globby: jest.fn(),
 }));
 
-jest.mock("chalk", () => {
+jest.mock('chalk', () => {
   const mockChalk = {
     yellow: jest.fn((text: string) => text),
     green: jest.fn((text: string) => text),
@@ -49,21 +49,21 @@ jest.mock("chalk", () => {
   return mockChalk;
 });
 
-jest.mock("cli-table3", () => {
+jest.mock('cli-table3', () => {
   return jest.fn().mockImplementation(() => ({
     push: jest.fn(),
-    toString: jest.fn(() => "mock table"),
+    toString: jest.fn(() => 'mock table'),
   }));
 });
 
-jest.mock("../../src/constants.js", () => ({
+jest.mock('../../src/constants.js', () => ({
   FILE_PATTERNS: {
-    source: ["**/*.js", "**/*.ts", "**/*.jsx", "**/*.tsx"],
-    config: ["**/*.json", "**/*.yaml", "**/*.yml", "**/*.js", "**/*.ts"],
+    source: ['**/*.js', '**/*.ts', '**/*.jsx', '**/*.tsx'],
+    config: ['**/*.json', '**/*.yaml', '**/*.yml', '**/*.js', '**/*.ts'],
   },
   MESSAGES: {
-    NO_PACKAGE_JSON: "No package.json found",
-    ANALYSIS_COMPLETE: "Analysis complete",
+    NO_PACKAGE_JSON: 'No package.json found',
+    ANALYSIS_COMPLETE: 'Analysis complete',
   },
   ENVIRONMENTAL_CONSTANTS: {
     ENERGY_PER_GB: 0.06,
@@ -81,229 +81,181 @@ jest.mock("../../src/constants.js", () => ({
 // Import after mocking
 import {
   getDependencyInfo,
-  getWorkspaceInfo,
   getTSConfig,
   findClosestPackageJson,
   getSourceFiles,
   processFilesInParallel,
   findSubDependencies,
-} from "../../src/utils.js";
+} from '../../src/utils.js';
 
-import type { DependencyContext } from "../../src/interfaces.js";
-import * as fs from "node:fs/promises";
-import * as path from "node:path";
-import { findUp } from "find-up";
-import { globby } from "../../src/glob.js";
+import type { DependencyContext } from '../../src/interfaces.js';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { findUp } from 'find-up';
+import { globby } from '../../src/glob.js';
 
 const mockFs = fs as jest.Mocked<typeof fs>;
 const mockPath = path as jest.Mocked<typeof path>;
 const mockFindUp = findUp as jest.MockedFunction<typeof findUp>;
 const mockGlobby = globby as any;
 
-describe("Final Push Coverage Tests", () => {
+describe('Final Push Coverage Tests', () => {
   beforeEach(() => {
     jest.clearAllMocks();
 
     // Simple path mocking
     mockPath.basename.mockImplementation(
-      (p: string) => p.split("/").pop() || ""
+      (p: string) => p.split('/').pop() || '',
     );
     mockPath.dirname.mockImplementation((p: string) =>
-      p.split("/").slice(0, -1).join("/")
+      p.split('/').slice(0, -1).join('/'),
     );
-    mockPath.join.mockImplementation((...args) => args.join("/"));
-    mockPath.resolve.mockImplementation((...args) => args.join("/"));
+    mockPath.join.mockImplementation((...args) => args.join('/'));
+    mockPath.resolve.mockImplementation((...args) => args.join('/'));
     mockPath.relative.mockImplementation((from: string, to: string) =>
-      to.replace(from, "")
+      to.replace(from, ''),
     );
 
     // Simple globby mocking
-    if (mockGlobby && typeof mockGlobby.mockResolvedValue === "function") {
+    if (mockGlobby && typeof mockGlobby.mockResolvedValue === 'function') {
       mockGlobby.mockResolvedValue([]);
     }
   });
 
-  describe("Maximum Achievable Coverage Push", () => {
-    describe("utils.ts - Final Push", () => {
-      it("should cover dependencyGraph.set with complex package structure", async () => {
+  describe('Maximum Achievable Coverage Push', () => {
+    describe('utils.ts - Final Push', () => {
+      it('should cover dependencyGraph.set with complex package structure', async () => {
         mockFs.readFile.mockResolvedValue(
           JSON.stringify({
             dependencies: {
-              "package-a": "^1.0.0",
-              "package-b": "^2.0.0",
-              "package-c": "^3.0.0",
+              'package-a': '^1.0.0',
+              'package-b': '^2.0.0',
+              'package-c': '^3.0.0',
             },
             devDependencies: {
-              "package-d": "^4.0.0",
+              'package-d': '^4.0.0',
             },
             peerDependencies: {
-              "package-e": "^5.0.0",
+              'package-e': '^5.0.0',
             },
-          })
+          }),
         );
 
-        mockFindUp.mockResolvedValue("/test/package.json");
+        mockFindUp.mockResolvedValue('/test/package.json');
 
         const context: DependencyContext = {
-          projectRoot: "/test",
+          projectRoot: '/test',
           scripts: {},
           configs: {},
           dependencyGraph: new Map(),
         };
 
-        const sourceFiles = ["/test/src/index.js"];
-        const topLevelDependencies = new Set(["package-a"]);
+        const sourceFiles = ['/test/src/index.js'];
+        const topLevelDependencies = new Set(['package-a']);
 
         const result = await getDependencyInfo(
-          "package-a",
+          'package-a',
           context,
           sourceFiles,
-          topLevelDependencies
+          topLevelDependencies,
         );
 
         expect(result).toBeDefined();
       });
 
-      it("should cover getWorkspaceInfo with string array workspaces", async () => {
-        mockFs.readFile.mockResolvedValue(
-          JSON.stringify({
-            workspaces: ["packages/*", "apps/*", "libs/*", "tools/*"],
-          })
-        );
-
-        mockPath.dirname.mockReturnValue("/test");
-        mockPath.join.mockImplementation((...args) => args.join("/"));
-
-        (globby as any).mockResolvedValue([
-          "/test/packages/package-a/package.json",
-          "/test/apps/app-a/package.json",
-          "/test/libs/lib-a/package.json",
-        ]);
-
-        const result = await getWorkspaceInfo("/test/package.json");
-
-        expect(result).toBeDefined();
-        expect(result?.packages).toBeDefined();
-      });
-
-      it("should cover getWorkspaceInfo with packages object workspaces", async () => {
-        mockFs.readFile.mockResolvedValue(
-          JSON.stringify({
-            workspaces: {
-              packages: ["packages/*"],
-              apps: ["apps/*"],
-              libs: ["libs/*"],
-            },
-          })
-        );
-
-        mockPath.dirname.mockReturnValue("/test");
-        mockPath.join.mockImplementation((...args) => args.join("/"));
-
-        (globby as any).mockResolvedValue([
-          "/test/packages/package-a/package.json",
-          "/test/apps/app-a/package.json",
-        ]);
-
-        const result = await getWorkspaceInfo("/test/package.json");
-
-        expect(result).toBeDefined();
-        expect(result?.packages).toBeDefined();
-      });
-
-      it("should cover getTSConfig with complex configuration", async () => {
+      it('should cover getTSConfig with complex configuration', async () => {
         const complexConfig = {
           compilerOptions: {
-            target: "ES2020",
-            module: "commonjs",
-            lib: ["ES2020", "DOM"],
+            target: 'ES2020',
+            module: 'commonjs',
+            lib: ['ES2020', 'DOM'],
             strict: true,
             esModuleInterop: true,
             skipLibCheck: true,
             forceConsistentCasingInFileNames: true,
-            moduleResolution: "node",
+            moduleResolution: 'node',
             allowSyntheticDefaultImports: true,
             resolveJsonModule: true,
             isolatedModules: true,
             noEmit: true,
-            jsx: "react-jsx",
+            jsx: 'react-jsx',
           },
-          include: ["src/**/*", "tests/**/*"],
-          exclude: ["node_modules", "dist", "build"],
-          extends: "./base.json",
+          include: ['src/**/*', 'tests/**/*'],
+          exclude: ['node_modules', 'dist', 'build'],
+          extends: './base.json',
           references: [
-            { path: "./packages/package-a" },
-            { path: "./packages/package-b" },
+            { path: './packages/package-a' },
+            { path: './packages/package-b' },
           ],
         };
 
         mockFs.readFile.mockResolvedValue(JSON.stringify(complexConfig));
 
-        const result = await getTSConfig("/test/tsconfig.json");
+        const result = await getTSConfig('/test/tsconfig.json');
 
         expect(result).toBeDefined();
         expect(result?.compilerOptions).toBeDefined();
       });
 
-      it("should cover findClosestPackageJson with deeply nested structure", async () => {
+      it('should cover findClosestPackageJson with deeply nested structure', async () => {
         mockFindUp
-          .mockResolvedValueOnce("/test/nested/deep/path/package.json")
-          .mockResolvedValueOnce("/test/nested/package.json")
-          .mockResolvedValueOnce("/test/package.json");
+          .mockResolvedValueOnce('/test/nested/deep/path/package.json')
+          .mockResolvedValueOnce('/test/nested/package.json')
+          .mockResolvedValueOnce('/test/package.json');
 
         const result = await findClosestPackageJson(
-          "/test/nested/deep/path/very/deep/structure"
+          '/test/nested/deep/path/very/deep/structure',
         );
 
         expect(result).toBeDefined();
       });
 
-      it("should cover getSourceFiles with complex patterns", async () => {
+      it('should cover getSourceFiles with complex patterns', async () => {
         (globby as any).mockResolvedValue([
-          "/test/src/index.js",
-          "/test/src/utils.ts",
-          "/test/src/components.jsx",
-          "/test/src/pages.tsx",
-          "/test/tests/test-utils.js",
-          "/test/docs/example.md",
+          '/test/src/index.js',
+          '/test/src/utils.ts',
+          '/test/src/components.jsx',
+          '/test/src/pages.tsx',
+          '/test/tests/test-utils.js',
+          '/test/docs/example.md',
         ]);
 
-        const result = await getSourceFiles("/test");
+        const result = await getSourceFiles('/test');
 
         expect(result).toBeDefined();
         expect(Array.isArray(result)).toBe(true);
       });
 
-      it("should cover findTopLevelDependents with complex recursive dependencies", async () => {
+      it('should cover findTopLevelDependents with complex recursive dependencies', async () => {
         mockFs.readFile.mockResolvedValue(
           JSON.stringify({
-            dependencies: { "package-a": "^1.0.0" },
-          })
+            dependencies: { 'package-a': '^1.0.0' },
+          }),
         );
 
-        mockFindUp.mockResolvedValue("/test/package.json");
+        mockFindUp.mockResolvedValue('/test/package.json');
 
         const context: DependencyContext = {
-          projectRoot: "/test",
+          projectRoot: '/test',
           scripts: {},
           configs: {},
           dependencyGraph: new Map([
-            ["package-a", new Set(["package-b"])],
-            ["package-b", new Set(["package-c"])],
-            ["package-c", new Set(["package-d"])],
-            ["package-d", new Set(["package-e"])],
-            ["package-e", new Set(["package-f"])],
+            ['package-a', new Set(['package-b'])],
+            ['package-b', new Set(['package-c'])],
+            ['package-c', new Set(['package-d'])],
+            ['package-d', new Set(['package-e'])],
+            ['package-e', new Set(['package-f'])],
           ]),
         };
 
-        const sourceFiles = ["/test/src/index.js"];
-        const topLevelDependencies = new Set(["package-a"]);
+        const sourceFiles = ['/test/src/index.js'];
+        const topLevelDependencies = new Set(['package-a']);
 
         const result = await getDependencyInfo(
-          "package-f",
+          'package-f',
           context,
           sourceFiles,
-          topLevelDependencies
+          topLevelDependencies,
         );
 
         expect(result).toBeDefined();
@@ -311,34 +263,34 @@ describe("Final Push Coverage Tests", () => {
       });
     });
 
-    describe("Additional Coverage Push", () => {
-      it("should cover processFilesInParallel with complex file processing", async () => {
+    describe('Additional Coverage Push', () => {
+      it('should cover processFilesInParallel with complex file processing', async () => {
         const files = [
-          "file1.js",
-          "file2.ts",
-          "file3.jsx",
-          "file4.tsx",
-          "file5.ts",
+          'file1.js',
+          'file2.ts',
+          'file3.jsx',
+          'file4.tsx',
+          'file5.ts',
         ];
         const progressCallback = jest.fn();
 
         (globby as any).mockResolvedValue(files);
 
         const context: DependencyContext = {
-          projectRoot: "/test",
+          projectRoot: '/test',
           scripts: {},
           configs: {},
           dependencyGraph: new Map([
-            ["package-a", new Set(["package-b"])],
-            ["package-b", new Set(["package-c"])],
+            ['package-a', new Set(['package-b'])],
+            ['package-b', new Set(['package-c'])],
           ]),
         };
 
         const result = await processFilesInParallel(
           files,
-          "package-a",
+          'package-a',
           context,
-          progressCallback
+          progressCallback,
         );
 
         expect(result).toBeDefined();
@@ -346,26 +298,26 @@ describe("Final Push Coverage Tests", () => {
         expect(progressCallback).toHaveBeenCalled();
       });
 
-      it("should cover findSubDependencies with very complex dependency graphs", () => {
+      it('should cover findSubDependencies with very complex dependency graphs', () => {
         const dependencyGraph = new Map([
-          ["package-a", new Set(["package-b", "package-c", "package-d"])],
-          ["package-b", new Set(["package-e", "package-f"])],
-          ["package-c", new Set(["package-g", "package-h"])],
-          ["package-d", new Set(["package-i", "package-j"])],
-          ["package-e", new Set(["package-k"])],
-          ["package-f", new Set(["package-l"])],
-          ["package-g", new Set(["package-m"])],
-          ["package-h", new Set(["package-n"])],
+          ['package-a', new Set(['package-b', 'package-c', 'package-d'])],
+          ['package-b', new Set(['package-e', 'package-f'])],
+          ['package-c', new Set(['package-g', 'package-h'])],
+          ['package-d', new Set(['package-i', 'package-j'])],
+          ['package-e', new Set(['package-k'])],
+          ['package-f', new Set(['package-l'])],
+          ['package-g', new Set(['package-m'])],
+          ['package-h', new Set(['package-n'])],
         ]);
 
         const context: DependencyContext = {
-          projectRoot: "/test",
+          projectRoot: '/test',
           scripts: {},
           configs: {},
           dependencyGraph,
         };
 
-        const result = findSubDependencies("package-a", context);
+        const result = findSubDependencies('package-a', context);
 
         expect(result).toBeDefined();
         expect(Array.isArray(result)).toBe(true);

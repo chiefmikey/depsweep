@@ -13,7 +13,6 @@ import { createInterface } from 'node:readline/promises';
 import chalk from 'chalk';
 import cliProgress from 'cli-progress';
 import { Command } from 'commander';
-import { isBinaryFileSync } from 'isbinaryfile';
 import type { Ora } from 'ora';
 
 import {
@@ -21,32 +20,28 @@ import {
   renderVerboseTable,
   resolveImpactForDeps,
 } from './cli-render.js';
+import { CLI_STRINGS, FILE_PATTERNS, MESSAGES } from './constants.js';
 import {
-  CLI_STRINGS,
-  FILE_PATTERNS,
-  isProtectedDependency,
-  MESSAGES,
-  PACKAGE_MANAGERS,
-} from './constants.js';
-import {
-  customSort,
+  buildRemovalCommand,
   detectPackageManager,
   getParentPackageDownloads,
+  isRemovableName,
+  isYarnBerry,
   safeExecSync,
 } from './helpers.js';
-import type { GlobalScanResult, ScanResult } from './interfaces.js';
+import type {
+  PackageResult,
+  ScanResult,
+  WorkspacePackageResult,
+} from './interfaces.js';
 import {
   MemoryOptimizer,
   PerformanceMonitor,
 } from './performance-optimizations.js';
 import { installUntrustedProject } from './remoteInstall.js';
-import {
-  findClosestPackageJson,
-  getDependencies,
-  getDependencyInfo,
-  getPackageContext,
-  getSourceFiles,
-} from './utils.js';
+import { type PackageScan, planScan, scanPackages } from './scan.js';
+import { findClosestPackageJson } from './utils.js';
+import { findWorkspace, readWorkspace } from './workspaces.js';
 
 export { customSort } from './helpers.js';
 
@@ -71,10 +66,6 @@ function cleanup(exitCode = 0): void {
   }
 }
 
-function isValidPackageName(name: string): boolean {
-  return FILE_PATTERNS.PACKAGE_NAME_REGEX.test(name);
-}
-
 // Comma-separated option values, as Commander passes them
 function parseList(value: unknown): string[] {
   return typeof value === 'string'
@@ -92,144 +83,116 @@ function setFailureExitCode(unused: string[]): void {
   }
 }
 
-// Handler for removing unused dependencies
-// eslint-disable-next-line @typescript-eslint/require-await -- removing deps doesn't require await in current code path
-async function removeUnusedDependencies(options: {
-  unusedDependencies: string[];
-  packageManager: string;
-  projectDirectory: string;
-  PACKAGE_MANAGERS: typeof PACKAGE_MANAGERS;
-}): Promise<void> {
-  const {
-    PACKAGE_MANAGERS: packageManagers,
-    packageManager,
-    projectDirectory,
-    unusedDependencies,
-  } = options;
+// Handler for removing unused dependencies, each package from its own directory
+function removeUnusedDependencies(options: {
+  readonly scans: readonly PackageScan[];
+  readonly packageManager: string;
+  readonly workspaceRoot: string | undefined;
+  readonly yarnBerry: boolean;
+}): void {
+  const { packageManager, scans, workspaceRoot, yarnBerry } = options;
 
-  let uninstallCommand = '';
-  switch (packageManager) {
-    case packageManagers.NPM: {
-      uninstallCommand = `npm uninstall ${unusedDependencies.join(' ')}`;
-      break;
+  for (const scan of scans) {
+    for (const dep of scan.unusedDependencies) {
+      if (!isRemovableName(dep)) {
+        console.warn(chalk.yellow(`Skipping invalid package name: ${dep}`));
+      }
     }
-    case packageManagers.YARN: {
-      uninstallCommand = `yarn remove ${unusedDependencies.join(' ')}`;
-      break;
-    }
-    case packageManagers.PNPM: {
-      uninstallCommand = `pnpm remove ${unusedDependencies.join(' ')}`;
-      break;
-    }
-    default: {
-      break;
-    }
-  }
-
-  const validatedDeps = unusedDependencies.filter((dep) => {
-    if (!isValidPackageName(dep)) {
-      console.warn(chalk.yellow(`Skipping invalid package name: ${dep}`));
-      return false;
-    }
-    return true;
-  });
-
-  if (validatedDeps.length > 0) {
-    try {
-      safeExecSync(uninstallCommand.split(' '), {
-        cwd: projectDirectory,
-        stdio: 'inherit',
-        timeout: 300_000,
-      });
-    } catch (error) {
-      console.error(chalk.red('Failed to uninstall packages:'), error);
-      process.exit(1);
+    const command = buildRemovalCommand({
+      atWorkspaceRoot: scan.directory === workspaceRoot,
+      dependencies: scan.unusedDependencies,
+      packageManager,
+      yarnBerry,
+    });
+    if (command !== undefined) {
+      try {
+        safeExecSync(command, {
+          cwd: scan.directory,
+          stdio: 'inherit',
+          timeout: 300_000,
+        });
+      } catch (error) {
+        console.error(chalk.red('Failed to uninstall packages:'), error);
+        process.exit(1);
+      }
     }
   }
 }
 
+// The part of a JSON report that describes one package
+async function buildPackageResult(
+  scan: PackageScan,
+  options: Record<string, unknown>,
+): Promise<PackageResult> {
+  const result: PackageResult = {
+    project: scan.name,
+    protectedDependencies: [...scan.protectedUnused],
+    totalDependencies: scan.dependencies.length,
+    unusedDependencies: [...scan.unusedDependencies],
+  };
+  if (scan.unusedDependencies.length === 0 || options.measureImpact !== true) {
+    return result;
+  }
+
+  const parentInfo = await getParentPackageDownloads(scan.packageJsonPath);
+  const parentDownloads = parentInfo?.downloads ?? 0;
+  return {
+    ...result,
+    parentDownloads: parentDownloads > 0 ? parentDownloads : null,
+    unusedDependencies: await resolveImpactForDeps({
+      packageJson: scan.manifest,
+      parentDownloads,
+      quickCheck: options.quickCheck === true,
+      unusedDeps: scan.unusedDependencies,
+    }),
+  };
+}
+
 // Handler for JSON output
-// eslint-disable-next-line complexity, sonarjs/cognitive-complexity -- branches across two output paths (with/without impact); further decomposition would scatter the JSON shape
 async function handleJsonOutput(options_: {
   options: Record<string, unknown>;
   packageManager: string;
-  packageJson: Record<string, unknown>;
-  projectDirectory: string;
-  protectedUnused: string[];
-  unusedDependencies: string[];
-  dependencies: string[];
-  packageJsonPath: string;
+  scans: readonly [PackageScan, ...PackageScan[]];
+  isWorkspaceScan: boolean;
   savedConsoleLog: typeof console.log | undefined;
   version: string;
 }): Promise<void> {
   const {
-    dependencies,
+    isWorkspaceScan,
     options,
-    packageJson,
-    packageJsonPath,
     packageManager,
-    projectDirectory,
-    protectedUnused,
     savedConsoleLog,
-    unusedDependencies,
+    scans,
     version,
   } = options_;
 
-  const projectName =
-    typeof packageJson.name === 'string'
-      ? packageJson.name
-      : path.basename(projectDirectory);
-
-  const scanResult: ScanResult = {
-    packageManager,
-    project: projectName,
-    protectedDependencies: [...protectedUnused],
-    timestamp: new Date().toISOString(),
-    totalDependencies: dependencies.length,
-    unusedDependencies: [...unusedDependencies],
-    version,
-  };
-
-  if (unusedDependencies.length > 0 && options.measureImpact === true) {
-    const parentInfo = await getParentPackageDownloads(packageJsonPath);
-    const parentDownloads = parentInfo?.downloads ?? 0;
-
-    const unusedDepInfos = await resolveImpactForDeps({
-      packageJson,
-      parentDownloads,
-      quickCheck: options.quickCheck === true,
-      unusedDeps: unusedDependencies,
-    });
-
-    const globalResult: GlobalScanResult = {
-      packageManager,
-      parentDownloads: parentDownloads > 0 ? parentDownloads : null,
-      project: projectName,
-      protectedDependencies: [...protectedUnused],
-      timestamp: new Date().toISOString(),
-      totalDependencies: dependencies.length,
-      unusedDependencies: unusedDepInfos,
-      version,
-    };
-
-    const jsonText = JSON.stringify(globalResult, null, 2);
-    if (savedConsoleLog !== undefined) {
-      // eslint-disable-next-line require-atomic-updates -- single-threaded Node.js; no actual race condition; console.log is restored before next await
-      console.log = savedConsoleLog;
-    }
-    const outputPath =
-      typeof options.output === 'string' ? options.output : undefined;
-    if (outputPath === undefined) {
-      process.stdout.write(`${jsonText}\n`);
-    } else {
-      await writeFile(outputPath, jsonText, 'utf8');
-      console.log(chalk.green(`Report written to ${outputPath}`));
-    }
-    return;
+  const [primary, ...members] = scans;
+  const result = await buildPackageResult(primary, options);
+  const workspaces: WorkspacePackageResult[] = [];
+  for (const member of members) {
+    // eslint-disable-next-line no-await-in-loop -- sequential to respect npm registry rate limits
+    const entry = await buildPackageResult(member, options);
+    workspaces.push({ ...entry, path: member.path });
   }
 
-  const jsonText = JSON.stringify(scanResult, null, 2);
+  // parentDownloads and UnusedDepInfo entries come with --measure-impact
+  const report: Omit<ScanResult, keyof PackageResult> & PackageResult = {
+    packageManager,
+    ...(result.parentDownloads !== undefined && {
+      parentDownloads: result.parentDownloads,
+    }),
+    project: result.project,
+    protectedDependencies: result.protectedDependencies,
+    timestamp: new Date().toISOString(),
+    totalDependencies: result.totalDependencies,
+    unusedDependencies: result.unusedDependencies,
+    version,
+    ...(isWorkspaceScan && { workspaces }),
+  };
+
+  const jsonText = JSON.stringify(report, null, 2);
   if (savedConsoleLog !== undefined) {
+    // eslint-disable-next-line require-atomic-updates -- single-threaded Node.js; no actual race condition
     console.log = savedConsoleLog;
   }
   const outputPath =
@@ -248,6 +211,88 @@ function logNewlines(count = 1): void {
   }
 }
 
+function printDependencies(
+  scan: PackageScan,
+  safeListed: readonly string[],
+): void {
+  for (const dep of scan.unusedDependencies) {
+    console.log(chalk.yellow(`- ${dep}`));
+  }
+  for (const dep of scan.protectedUnused) {
+    console.log(
+      chalk.blue(
+        `- ${dep} [${safeListed.includes(dep) ? 'safe' : 'protected'}]`,
+      ),
+    );
+  }
+}
+
+// Verbose table and impact analysis of one package's findings
+async function printDetails(
+  scan: PackageScan,
+  options: Record<string, unknown>,
+): Promise<void> {
+  // Display verbose output if requested
+  if (options.verbose === true) {
+    renderVerboseTable({
+      depInfoMap: scan.depInfoMap,
+      projectDirectory: scan.directory,
+      sortedDeps: scan.dependencies,
+      unusedDeps: scan.unusedDependencies,
+    });
+    logNewlines();
+  }
+
+  // Measure impact if requested
+  if (options.measureImpact === true) {
+    await handleMeasureImpact({
+      packageJson: scan.manifest,
+      packageJsonPath: scan.packageJsonPath,
+      unusedDependencies: scan.unusedDependencies,
+      verbose: options.verbose === true,
+    });
+  }
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+async function printWorkspaceReport(
+  scans: readonly PackageScan[],
+  safeListed: readonly string[],
+  options: Record<string, unknown>,
+): Promise<void> {
+  const reportable = scans.filter(
+    (scan) =>
+      scan.unusedDependencies.length > 0 || scan.protectedUnused.length > 0,
+  );
+  if (reportable.length === 0) {
+    console.log(chalk.green(MESSAGES.noUnusedDependencies));
+  }
+  for (const scan of reportable) {
+    console.log(chalk.bold(`${scan.name} (${scan.path})`));
+    printDependencies(scan, safeListed);
+    logNewlines();
+    if (scan.unusedDependencies.length > 0) {
+      // eslint-disable-next-line no-await-in-loop -- output stays in package order
+      await printDetails(scan, options);
+    }
+  }
+
+  const unused = scans.flatMap((scan) => scan.unusedDependencies);
+  const affected = scans.filter((scan) => scan.unusedDependencies.length > 0);
+  const heldBack = scans.flatMap((scan) => scan.protectedUnused).length;
+  const summary = `Scanned ${plural(scans.length, 'package', 'packages')}: ${plural(unused.length, 'unused dependency', 'unused dependencies')} in ${plural(affected.length, 'package', 'packages')}`;
+  console.log(
+    chalk.bold(
+      heldBack === 0
+        ? summary
+        : `${summary}, ${heldBack} more held back as safe or protected`,
+    ),
+  );
+}
+
 // Get depsweep's own version from its package.json
 async function getDepsweepVersion(): Promise<string> {
   try {
@@ -258,6 +303,22 @@ async function getDepsweepVersion(): Promise<string> {
     return JSON.parse(content).version ?? '0.0.0';
   } catch {
     return '0.0.0';
+  }
+}
+
+// The workspace root's manifest, for the package manager version it declares
+async function readRootManifest(
+  directory: string,
+): Promise<Record<string, unknown>> {
+  try {
+    const content = await readFile(
+      path.join(directory, FILE_PATTERNS.PACKAGE_JSON),
+      'utf8',
+    );
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the packageManager field is read, and checked
+    return (JSON.parse(content) ?? {}) as Record<string, unknown>;
+  } catch {
+    return {};
   }
 }
 
@@ -419,21 +480,29 @@ async function main(): Promise<void> {
       projectDirectory = path.dirname(packageJsonPath);
     }
 
-    const ignoreList = parseList(options.ignore);
-    const context = await getPackageContext(packageJsonPath, ignoreList);
-    const packageManager = await detectPackageManager(projectDirectory);
-
-    const packageJsonString = (await readFile(packageJsonPath, 'utf8')) ?? '{}';
-
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- JSON.parse returns any; casting to Record<string, unknown> is the minimum-unsafe shape for package.json access
-    const packageJson = JSON.parse(packageJsonString) as Record<
-      string,
-      unknown
-    >;
+    // A remote scan never looks above its clone
+    const workspace = isRemote
+      ? await readWorkspace(projectDirectory)
+      : await findWorkspace(projectDirectory);
+    const plan = await planScan({
+      directory: projectDirectory,
+      ignore: parseList(options.ignore),
+      workspace,
+    });
+    const [scanned] = plan.packages;
+    const rootDirectory = workspace?.root ?? scanned.directory;
+    const packageManager = await detectPackageManager(rootDirectory);
 
     console.log(chalk.cyan(MESSAGES.title));
     logNewlines();
     console.log(chalk.blue(`Package.json found at: ${packageJsonPath}`));
+    if (plan.workspaceRoot !== undefined && !plan.isWorkspaceScan) {
+      console.log(
+        chalk.blue(
+          `Scanning workspace package ${scanned.name} (${scanned.path}) of ${plan.workspaceRoot}`,
+        ),
+      );
+    }
 
     process.on('uncaughtException', (error: Error): void => {
       console.error(chalk.red(MESSAGES.fatalError), error);
@@ -445,67 +514,24 @@ async function main(): Promise<void> {
       process.exit(1);
     });
 
-    const dependencies = await getDependencies(packageJsonPath);
-    dependencies.sort(customSort);
-
+    const isInstalled = (directory: string): boolean =>
+      existsSync(path.join(directory, FILE_PATTERNS.NODE_MODULES));
     // stderr keeps --json output clean; remote scans warn about installs themselves
     if (
       !isRemote &&
-      dependencies.length > 0 &&
-      !existsSync(path.join(projectDirectory, FILE_PATTERNS.NODE_MODULES))
+      !isInstalled(rootDirectory) &&
+      plan.packages.some(
+        (each) => each.dependencies.length > 0 && !isInstalled(each.directory),
+      )
     ) {
       console.warn(chalk.yellow(MESSAGES.noNodeModules));
     }
 
-    // Early exit for JSON mode with 0 dependencies (e.g., monorepo root)
-    if (dependencies.length === 0 && options.json === true) {
-      const projectName =
-        typeof packageJson.name === 'string'
-          ? packageJson.name
-          : path.basename(projectDirectory);
-      const scanResult: ScanResult = {
-        packageManager,
-        project: projectName,
-        protectedDependencies: [],
-        timestamp: new Date().toISOString(),
-        totalDependencies: 0,
-        unusedDependencies: [],
-        version: depsweepVersion,
-      };
-      const jsonText = JSON.stringify(scanResult, null, 2);
-      if (savedConsoleLog !== undefined) {
-        // eslint-disable-next-line require-atomic-updates -- single-threaded Node.js; no actual race condition
-        console.log = savedConsoleLog;
-      }
-      const earlyOutputPath =
-        typeof options.output === 'string' ? options.output : undefined;
-      if (earlyOutputPath === undefined) {
-        process.stdout.write(`${jsonText}\n`);
-      } else {
-        await writeFile(earlyOutputPath, jsonText, 'utf8');
-        console.log(chalk.green(`Report written to ${earlyOutputPath}`));
-      }
-      return;
-    }
-
-    // Filter out any file you don't want to count (e.g., binaries):
-    const allFiles = await getSourceFiles(projectDirectory, ignoreList);
-    const filteredFiles = [];
-    for (const file of allFiles) {
-      if (!isBinaryFileSync(file)) {
-        filteredFiles.push(file);
-      }
-    }
-
-    // sourceFiles now refers to filteredFiles
-    const sourceFiles = filteredFiles;
-    const topLevelDeps = new Set(dependencies);
-
     const safeListed = parseList(options.safe);
-
-    // Update totalAnalysisSteps to include subdependencies and files
-    const totalAnalysisSteps = dependencies.length * sourceFiles.length;
-    let analysisStepsProcessed = 0;
+    const totalDependencies = plan.packages.reduce(
+      (total, each) => total + each.dependencies.length,
+      0,
+    );
 
     let progressBar: cliProgress.SingleBar | null = null;
     if (options.progress === true) {
@@ -522,71 +548,27 @@ async function main(): Promise<void> {
       progressBar.start(100, 0, {
         currentDeps: 0,
         dep: '',
-        totalDeps: dependencies.length,
+        totalDeps: totalDependencies,
       });
     }
 
-    let totalDepsProcessed = 0;
-
-    // Create a variable to store the current dependency name (declared before progressCallback to avoid no-use-before-define)
-    let currentDependency = '';
-
-    // Adjust progress tracking
-    /* eslint-disable @typescript-eslint/no-unused-vars */
-    const progressCallback = (
-      _filePath: string,
-      _sIndex?: number,
-      _sCount?: number,
-    ): void => {
-      /* eslint-enable @typescript-eslint/no-unused-vars */
-      analysisStepsProcessed++;
-      if (progressBar !== null) {
-        progressBar.update(
-          (analysisStepsProcessed / totalAnalysisSteps) * 100,
-          {
-            currentDeps: totalDepsProcessed,
-            dep: currentDependency,
-            totalDeps: dependencies.length,
-          },
-        );
-      }
-    };
-
-    // Create a map to store all dependency info
-    const depInfoMap = new Map<
-      string,
-      Awaited<ReturnType<typeof getDependencyInfo>>
-    >();
-
-    // Analyze all dependencies
-    for (const dep of dependencies) {
-      currentDependency = dep;
-      totalDepsProcessed++;
-      // eslint-disable-next-line no-await-in-loop -- sequential to preserve progress feedback and respect npm registry rate limits
-      const info = await getDependencyInfo(
-        dep,
-        context,
-        sourceFiles,
-        topLevelDeps,
-        {
-          onProgress: progressCallback,
-          totalAnalysisSteps,
-        },
-      );
-
-      depInfoMap.set(dep, info);
-
-      // eslint-disable-next-line no-await-in-loop -- intentional yield after each dep to relieve memory pressure between iterations
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-    }
+    const scans = await scanPackages(
+      plan,
+      { aggressive: options.aggressive === true, safe: safeListed },
+      (dependency, finished) => {
+        progressBar?.update((finished / totalDependencies) * 100, {
+          currentDeps: finished + 1,
+          dep: dependency,
+          totalDeps: totalDependencies,
+        });
+      },
+    );
 
     if (progressBar !== null) {
       progressBar.update(100, {
-        currentDeps: dependencies.length,
+        currentDeps: totalDependencies,
         dep: chalk.green('✓'),
-        totalDeps: dependencies.length,
+        totalDeps: totalDependencies,
       });
       progressBar.stop();
     }
@@ -604,118 +586,48 @@ async function main(): Promise<void> {
 
     logNewlines();
 
-    // Determine unused dependencies based on complete analysis
-    let unusedDependencies = dependencies.filter((dep) => {
-      const info = depInfoMap.get(dep);
-      if (info === undefined) {
-        return false;
-      }
-      return (
-        info.usedInFiles.length === 0 && info.requiredByPackages.size === 0
-      );
-    });
-
-    // Finalize the unused dependencies to account for those
-    // used only by other unused dependencies.
-    // --safe packages stay installed, so whatever they require stays too.
-    const isSafeListed = (dep: string): boolean => safeListed.includes(dep);
-    unusedDependencies = [
-      ...unusedDependencies.filter((dep) => isSafeListed(dep)),
-      // eslint-disable-next-line @typescript-eslint/no-use-before-define -- defined after main() for organization
-      ...finalizeUnusedDependencies(
-        unusedDependencies.filter((dep) => !isSafeListed(dep)),
-        depInfoMap,
-        dependencies.filter((dep) => !isSafeListed(dep)),
-      ),
-    ];
-
-    // Sort unused dependencies alphabetically
-    unusedDependencies.sort(customSort);
-
-    // SAFETY SYSTEM: Separate truly unused from held-back dependencies
-    // Held back: --safe entries always, protected ones unless --aggressive
-    const protectedUnused: string[] = [];
-    const trulyUnused: string[] = [];
-
-    for (const dep of unusedDependencies) {
-      const isHeldBack =
-        safeListed.includes(dep) ||
-        (isProtectedDependency(dep) && options.aggressive !== true);
-      (isHeldBack ? protectedUnused : trulyUnused).push(dep);
-    }
-
     // Only these may be removed
-    unusedDependencies = trulyUnused;
+    const removable = scans.flatMap((scan) => scan.unusedDependencies);
 
     // Set before reporting; the process exits with it once the report is out.
     if (options.failOnUnused === true) {
-      setFailureExitCode(unusedDependencies);
+      setFailureExitCode(removable);
     }
 
     // === JSON OUTPUT MODE ===
     if (options.json === true) {
       await handleJsonOutput({
-        dependencies,
+        isWorkspaceScan: plan.isWorkspaceScan,
         options,
-        packageJson,
-        packageJsonPath,
         packageManager,
-        projectDirectory,
-        protectedUnused,
         savedConsoleLog,
-        unusedDependencies,
+        scans,
         version: depsweepVersion,
       });
       return;
     }
 
     // Show results and handle package removal
-    if (unusedDependencies.length === 0 && protectedUnused.length === 0) {
+    const [primary] = scans;
+    if (plan.isWorkspaceScan) {
+      await printWorkspaceReport(scans, safeListed, options);
+    } else if (removable.length === 0 && primary.protectedUnused.length === 0) {
       console.log(chalk.green(MESSAGES.noUnusedDependencies));
-    } else if (unusedDependencies.length === 0) {
-      console.log(chalk.bold(MESSAGES.unusedFound));
-      for (const dep of protectedUnused) {
-        console.log(
-          chalk.blue(`- ${dep} [${isSafeListed(dep) ? 'safe' : 'protected'}]`),
-        );
-      }
-      logNewlines(2); // replaces console.log('\n\n')
-      console.log(chalk.blue(MESSAGES.noChangesMade));
     } else {
       console.log(chalk.bold(MESSAGES.unusedFound));
-      for (const dep of unusedDependencies) {
-        console.log(chalk.yellow(`- ${dep}`));
-      }
-      for (const dep of protectedUnused) {
-        console.log(
-          chalk.blue(`- ${dep} [${isSafeListed(dep) ? 'safe' : 'protected'}]`),
-        );
-      }
-      logNewlines();
-
-      // Display verbose output if requested
-      if (options.verbose === true) {
-        // eslint-disable-next-line unicorn/no-array-sort -- tsconfig targets ES2022; toSorted() requires ES2023 lib which is not yet in scope
-        const sortedDeps = [...dependencies].sort(customSort);
-        renderVerboseTable({
-          depInfoMap,
-          projectDirectory,
-          sortedDeps,
-          unusedDeps: unusedDependencies,
-        });
+      printDependencies(primary, safeListed);
+      if (removable.length > 0) {
         logNewlines();
+        await printDetails(primary, options);
       }
+    }
 
-      // Measure impact if requested
-      if (options.measureImpact === true) {
-        await handleMeasureImpact({
-          packageJson,
-          packageJsonPath,
-          unusedDependencies,
-          verbose: options.verbose === true,
-        });
+    if (removable.length === 0) {
+      if (scans.some((scan) => scan.protectedUnused.length > 0)) {
+        logNewlines(2); // replaces console.log('\n\n')
+        console.log(chalk.blue(MESSAGES.noChangesMade));
       }
-
+    } else {
       if (options.measureImpact !== true) {
         console.log(
           chalk.blue(
@@ -738,11 +650,14 @@ async function main(): Promise<void> {
 
       const answer = await rl.question(chalk.blue(MESSAGES.promptRemove));
       if (answer.toLowerCase() === 'y') {
-        await removeUnusedDependencies({
-          PACKAGE_MANAGERS,
+        removeUnusedDependencies({
           packageManager,
-          projectDirectory,
-          unusedDependencies,
+          scans,
+          workspaceRoot: workspace?.root,
+          yarnBerry: isYarnBerry(
+            rootDirectory,
+            await readRootManifest(rootDirectory),
+          ),
         });
       } else {
         console.log(chalk.blue(MESSAGES.noChangesMade));
@@ -829,51 +744,4 @@ if (isExecutedDirectly()) {
     console.error(chalk.red(MESSAGES.fatalError), error);
     process.exit(1);
   });
-}
-
-function markTransitivelyUnused(
-  unusedSet: Set<string>,
-  dep: string,
-  depInfoMap: Map<
-    string,
-    { usedInFiles: string[]; requiredByPackages: Set<string> }
-  >,
-): boolean {
-  if (unusedSet.has(dep)) {
-    return false;
-  }
-  const info = depInfoMap.get(dep);
-  if (info === undefined) {
-    return false;
-  }
-  const allRequirersUnused = [...info.requiredByPackages].every((package_) =>
-    unusedSet.has(package_),
-  );
-  if (allRequirersUnused && info.usedInFiles.length === 0) {
-    unusedSet.add(dep);
-    return true;
-  }
-  return false;
-}
-
-function finalizeUnusedDependencies(
-  initialUnusedDeps: string[],
-  depInfoMap: Map<
-    string,
-    { usedInFiles: string[]; requiredByPackages: Set<string> }
-  >,
-  allDeps: string[],
-): string[] {
-  const unusedSet = new Set(initialUnusedDeps);
-  let changed = true;
-
-  while (changed) {
-    changed = false;
-    for (const dep of allDeps) {
-      if (markTransitivelyUnused(unusedSet, dep, depInfoMap)) {
-        changed = true;
-      }
-    }
-  }
-  return [...unusedSet];
 }

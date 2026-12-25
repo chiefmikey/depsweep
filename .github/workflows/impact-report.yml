@@ -36,7 +36,7 @@ jobs:
       - name: Setup
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24' # npm 11.9 or newer: older ones do not know --allow-git
           cache: 'npm'
 
       - name: Build
@@ -68,7 +68,7 @@ jobs:
               pnpm add --ignore-scripts "$PACKAGE_NAME"
               ;;
             *)
-              npm install --ignore-scripts "$PACKAGE_NAME"
+              npm install --ignore-scripts --allow-git=none "$PACKAGE_NAME"
               ;;
           esac
 

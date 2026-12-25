@@ -80,13 +80,29 @@ export function relativeInside(
     : relative.split(path.sep).join('/');
 }
 
+/**
+ * Whether a member glob can only match below the root. A cloned repository can
+ * declare "../*", which must not even be searched. The glob library drops
+ * backslashes when it picks where to start, so ".\./*" is the same thing.
+ */
+export function staysInside(pattern: string): boolean {
+  return (
+    !pattern.replaceAll('\\', '').includes('..') &&
+    !/^!?(?:[/\\]|[a-z]:)/iu.test(pattern)
+  );
+}
+
 /** The workspace declared in `directory`, or undefined when it declares none. */
 export async function readWorkspace(
   directory: string,
 ): Promise<Workspace | undefined> {
-  const patterns = await readWorkspacePatterns(directory);
-  if (patterns.length === 0) {
+  const declared = await readWorkspacePatterns(directory);
+  if (declared.length === 0) {
     return undefined;
+  }
+  const patterns = declared.filter(staysInside);
+  if (patterns.every((pattern) => pattern.startsWith('!'))) {
+    return { packages: [], root: path.resolve(directory) };
   }
   const manifests = await globby(
     patterns.map((pattern) => {
@@ -106,8 +122,8 @@ export async function readWorkspace(
     },
   );
 
-  // A cloned repository can declare "../*" or link a manifest to a file
-  // elsewhere, so only manifests that really live in the workspace count.
+  // A manifest can be a link to a file elsewhere, so only those that really
+  // live in the workspace count.
   const realRoot = await realpath(directory);
   const packages = new Set<string>();
   for (const manifest of manifests) {

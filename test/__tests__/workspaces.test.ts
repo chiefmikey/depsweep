@@ -20,7 +20,11 @@ import {
   isYarnBerry,
 } from '../../src/helpers.js';
 import { planScan, scanPackages } from '../../src/scan.js';
-import { findWorkspace, readWorkspace } from '../../src/workspaces.js';
+import {
+  findWorkspace,
+  readWorkspace,
+  staysInside,
+} from '../../src/workspaces.js';
 
 const cliPath = resolve(process.cwd(), 'dist/index.js');
 const temporary: string[] = [];
@@ -169,6 +173,27 @@ describe('member discovery', () => {
     );
 
     expect(await memberPaths(root)).toEqual(['packages/a']);
+  });
+
+  it('does not search outside the root', async () => {
+    for (const pattern of [
+      '../**',
+      'packages/../../*',
+      '{..,x}/*',
+      String.raw`.\./*`,
+      String.raw`\.\./*`,
+      '/tmp/*',
+      'C:/tmp/*',
+      '!../*',
+    ]) {
+      expect([pattern, staysInside(pattern)]).toEqual([pattern, false]);
+    }
+    for (const pattern of ['*', './packages/*', '!packages/.old', '.']) {
+      expect([pattern, staysInside(pattern)]).toEqual([pattern, true]);
+    }
+
+    const root = makeTree({ 'package.json': { workspaces: ['../*'] } });
+    expect(await readWorkspace(root)).toEqual({ packages: [], root });
   });
 
   it('finds the root from a member and not from a non-member', async () => {
@@ -331,6 +356,31 @@ describe("a member's dependencies", () => {
     });
 
     expect(await scan(root)).toMatchObject({ a: [] });
+  });
+
+  it('reads a sibling from the workspace when nothing is installed', async () => {
+    const root = monorepo(['kit', 'kit-peer'], {
+      'i.js': "import 'kit';",
+      'packages/a/i.js': "import 'kit';",
+      'packages/a/package.json': manifest('a', ['kit', 'kit-peer', 'other'], {
+        scripts: { build: 'zzq build' },
+      }),
+      'packages/b/package.json': manifest('b', ['kit'], {
+        scripts: { build: 'zzq build' },
+      }),
+      'packages/kit/package.json': manifest('kit', [], {
+        bin: { zzq: 'cli.js' },
+        peerDependencies: { 'kit-peer': '*' },
+      }),
+    });
+
+    expect(await scan(root)).toEqual({
+      a: ['other'],
+      b: [],
+      kit: [],
+      root: [],
+    });
+    expect(await scan(join(root, 'packages/a'))).toEqual({ a: ['other'] });
   });
 
   it('keeps the peer of a root dependency that only a member installs', async () => {
@@ -563,6 +613,7 @@ describe('removal', () => {
 
   it.each([
     ['npm', {}, ['npm', 'uninstall']],
+    ['bun', { atWorkspaceRoot: true }, ['bun', 'remove']],
     ['pnpm', { atWorkspaceRoot: true }, ['pnpm', 'remove']],
     ['yarn', {}, ['yarn', 'remove']],
     ['yarn', { atWorkspaceRoot: true }, ['yarn', 'remove', '-W']],

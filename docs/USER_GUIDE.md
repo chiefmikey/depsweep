@@ -17,7 +17,7 @@ Install dependencies first. DepSweep reads the installed packages to learn which
 ## Reading the Results
 
 ```
-Unused dependencies found:
+Detected unused dependencies:
 - left-pad
 - my-helper [safe]
 - typescript [protected]

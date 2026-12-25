@@ -46,7 +46,11 @@ async function scanRemote(
 for directory; do :; done
 mkdir "$directory" && cp "${base}/manifest.json" "$directory/package.json"`,
   );
-  writeCommand('npm', `mkdir -p node_modules/x${interrupt ? '; sleep 1' : ''}`);
+  writeCommand(
+    'npm',
+    `[ "$1" = --version ] && echo 99.0.0 && exit
+mkdir -p node_modules/x${interrupt ? '; sleep 1' : ''}`,
+  );
 
   const child = spawn(
     process.execPath,

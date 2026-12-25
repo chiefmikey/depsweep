@@ -10,7 +10,7 @@ import { readWorkspace, relativeInside } from './workspaces.js';
 
 // npm only: pnpm and yarn run files from the repository (.pnpmfile.cjs,
 // yarnPath) even with --ignore-scripts. --git and --allow-git stop a git
-// dependency from doing the same through npm.
+// dependency from doing the same through npm; see requireSafeNpm.
 const INSTALL_COMMAND =
   'npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund --git=git --allow-git=none';
 
@@ -360,14 +360,41 @@ async function restore(replaced: readonly Manifest[]): Promise<void> {
   }
 }
 
-/** Install a cloned repository's dependencies without running any of its code */
+/**
+ * Refuse an npm that runs repository code even with --ignore-scripts: before
+ * 11.9 it does not know --allow-git, and older ones, npm 10 included, also run
+ * the "prepare" script of workspace members and local folder dependencies.
+ */
+function requireSafeNpm(directory: string): void {
+  // Asked in the clone, where the version can differ (corepack)
+  const version = execSync('npm --version', {
+    cwd: directory,
+    encoding: 'utf8',
+    env: process.env,
+    stdio: 'pipe',
+  }).trim();
+  const [major = 0, minor = 0] = version.split('.').map(Number);
+  // Negated, so that a version it cannot read is refused too
+  if (!(major > 11 || (major === 11 && minor >= 9))) {
+    throw new Error(
+      `A remote scan needs npm 11.9 or newer to install safely, but found npm ${version}. Update it with: npm install -g npm@11`,
+    );
+  }
+}
+
+/**
+ * Install a cloned repository's dependencies without running any of its code.
+ * Throws when the npm on this machine cannot do that.
+ */
 export async function installUntrustedProject(
   directory: string,
 ): Promise<void> {
+  // A project .npmrc can point npm at a program or a registry of its choosing
+  rmSync(path.join(directory, '.npmrc'), { force: true, recursive: true });
+  requireSafeNpm(directory);
+
   const replaced: Manifest[] = [];
   try {
-    // A project .npmrc can point npm at a program or a registry of its choosing
-    rmSync(path.join(directory, '.npmrc'), { force: true });
     const realRoot = await realpath(directory);
     await removeInstallTargets(realRoot);
 
@@ -379,6 +406,7 @@ export async function installUntrustedProject(
     await rewriteProject(realRoot, replaced);
     execSync(INSTALL_COMMAND, {
       cwd: realRoot,
+      env: process.env,
       stdio: 'pipe',
       // A large monorepo can take well over five minutes on a busy machine
       timeout: 900_000,

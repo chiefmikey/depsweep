@@ -22,7 +22,7 @@ DepSweep is a command-line tool that finds unused dependencies in Node.js projec
 npm install -g depsweep
 ```
 
-Requires Node.js 22.18.0 or newer.
+Requires Node.js 22.18.0 or newer. Scanning a remote repository also needs npm 11.9 or newer.
 
 ```bash
 # List unused dependencies without changing anything
@@ -64,7 +64,7 @@ Members come from `pnpm-workspace.yaml`, from `workspaces` in `package.json`, or
 depsweep facebook/react
 ```
 
-Pass `owner/repo` to scan a repository you have not cloned. DepSweep makes a shallow clone in a temporary directory, installs its dependencies with npm (install scripts off, the repository's `.npmrc` ignored), scans it and deletes the clone. A remote scan never removes anything. If npm cannot install a repository, DepSweep warns that results may be incomplete.
+Pass `owner/repo` to scan a repository you have not cloned. DepSweep makes a shallow clone in a temporary directory, installs its dependencies with npm (install scripts off, the repository's `.npmrc` ignored), scans it and deletes the clone. A remote scan never removes anything. It needs npm 11.9 or newer, because older versions can run a repository's code even with install scripts off; Node.js 22 comes with npm 10, so update it with `npm install -g npm@11`. If npm cannot install a repository, DepSweep warns that results may be incomplete.
 
 ## JSON Output
 

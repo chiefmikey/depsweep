@@ -67,7 +67,6 @@ describe('installUntrustedProject', () => {
     write('hostile.sh', `#!/bin/sh\necho ran > '${marker}'\nexit 1\n`, 0o755);
     write('.npmrc', `git=${path.join(directory, 'hostile.sh')}\n`);
 
-    // Old npm reaches the git dependency and fails; new npm refuses it
     await installUntrustedProject(directory);
 
     expect(existsSync(marker)).toBe(false);
@@ -75,6 +74,44 @@ describe('installUntrustedProject', () => {
       expect.stringContaining('dependency installation failed'),
     );
     warn.mockRestore();
+  });
+
+  describe('with a stand-in npm', () => {
+    const { PATH } = process.env;
+
+    afterEach(() => {
+      process.env['PATH'] = PATH;
+    });
+
+    const installWithNpm = async (version: string) => {
+      write('package.json', '{"name":"hostile","version":"1.0.0"}');
+      write(
+        'npm',
+        `#!/bin/sh\n[ "$1" = --version ] && echo '${version}' && exit\necho ran > '${marker}'\n`,
+        0o755,
+      );
+      process.env['PATH'] = `${directory}${path.delimiter}${PATH ?? ''}`;
+      await installUntrustedProject(directory);
+    };
+
+    // These run repository scripts whatever the install command says
+    it.each([['10.9.3'], ['11.8.0'], ['9.99.0'], ['unknown']])(
+      'refuses npm %s before it installs anything',
+      async (version) => {
+        await expect(installWithNpm(version)).rejects.toThrow(
+          `needs npm 11.9 or newer to install safely, but found npm ${version}`,
+        );
+        expect(existsSync(marker)).toBe(false);
+      },
+    );
+
+    it.each([['11.9.0'], ['11.21.3'], ['12.0.1']])(
+      'installs with npm %s',
+      async (version) => {
+        await installWithNpm(version);
+        expect(existsSync(marker)).toBe(true);
+      },
+    );
   });
 });
 

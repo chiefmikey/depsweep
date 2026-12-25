@@ -18,7 +18,7 @@ CLI tool for automated dependency cleanup with environmental impact reporting. S
 - `src/index.ts` — CLI entry, main() with Commander.js, terminal and JSON output, removal
 - `src/scan.ts` — scans one package: files, detection, held-back split; workspace members get a second pass over the root's config files and scripts
 - `src/workspaces.ts` — workspace discovery (pnpm-workspace.yaml, package.json `workspaces`, lerna.json), never outside the root
-- `src/remoteInstall.ts` — installs an untrusted clone with npm, scripts off, manifests rewritten only for the install
+- `src/remoteInstall.ts` — installs an untrusted clone with npm, scripts off, manifests rewritten only for the install; refuses npm older than 11.9, which runs repository scripts regardless
 - `src/global-impact.ts` — npm registry metadata fetcher, transitive size resolver, global impact calculator
 - `src/helpers.ts` — Dep analysis (isDependencyUsedInFile w/ AST), formatting, package manager detection
 - `src/utils.ts` — getDependencyInfo, getSourceFiles, AST file scanning

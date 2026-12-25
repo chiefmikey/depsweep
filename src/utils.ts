@@ -75,7 +75,6 @@ const STANDARD_PKG_FIELDS = new Set([
   'module',
   'browser',
   'exports',
-  'imports',
   'bin',
   'man',
   'files',
@@ -582,7 +581,8 @@ function extractBinNames(
   return [];
 }
 
-// The installed manifest of a package, from the first node_modules that has one.
+// The manifest of a package, from the first node_modules that has it or else
+// from the workspace itself.
 async function readInstalledManifest(
   dependency: string,
   context: DependencyContext,
@@ -590,13 +590,15 @@ async function readInstalledManifest(
   const directories = context.manifestDirectories?.(dependency) ?? [
     context.projectRoot,
   ];
-  for (const directory of directories) {
-    const file = path.join(
-      directory,
-      FILE_PATTERNS.NODE_MODULES,
-      dependency,
-      FILE_PATTERNS.PACKAGE_JSON,
-    );
+  const candidates = directories.map((directory) =>
+    path.join(directory, FILE_PATTERNS.NODE_MODULES, dependency),
+  );
+  const workspacePackage = context.workspacePackages?.get(dependency);
+  if (workspacePackage !== undefined) {
+    candidates.push(workspacePackage);
+  }
+  for (const candidate of candidates) {
+    const file = path.join(candidate, FILE_PATTERNS.PACKAGE_JSON);
     try {
       // eslint-disable-next-line no-await-in-loop -- the first readable manifest wins
       const manifest: unknown = JSON.parse(await readFile(file, 'utf8'));
@@ -1098,10 +1100,11 @@ function getScriptUsage(
 }
 
 // v8 is vitest's default coverage provider, so it can be in use unnamed.
-function checkDefaultCoverageProvider(
+async function checkDefaultCoverageProvider(
   vitestConfigs: TextFile[],
   context: DependencyContext,
-): string[] {
+  sourceFiles: string[],
+): Promise<string[]> {
   // "provider" also names browser providers, so look for coverage ones only.
   const otherProvider = /provider\s*:\s*["'`](?:custom|istanbul)["'`]/u;
   if (vitestConfigs.some(({ content }) => otherProvider.test(content))) {
@@ -1113,7 +1116,16 @@ function checkDefaultCoverageProvider(
   if (mention !== undefined) {
     return [`${mention.file} (vitest default coverage provider)`];
   }
-  return scriptsMatching(/coverage/u, context);
+  const inScripts = scriptsMatching(/coverage/u, context);
+  if (inScripts.length > 0) {
+    return inScripts;
+  }
+  // Coverage is often switched on by the CI workflow alone.
+  const pipeline = await findFileContaining(
+    sourceFiles.filter((file) => /\.(?:sh|ya?ml)$/u.test(file)),
+    /\s--coverage\b/u,
+  );
+  return pipeline === undefined ? [] : [`${pipeline} (vitest --coverage)`];
 }
 
 async function checkVitestUiUsage(
@@ -1152,7 +1164,7 @@ async function checkVitestUsage(
     return explicit;
   }
   return providerName === 'v8' && topLevelDependencies.has('vitest')
-    ? checkDefaultCoverageProvider(vitestConfigs, context)
+    ? checkDefaultCoverageProvider(vitestConfigs, context, sourceFiles)
     : [];
 }
 
@@ -1292,6 +1304,22 @@ async function checkChangelogPreset(
   return [];
 }
 
+// Icon sets are named by their icons: "~icons/logos/vue", "i-logos-vue" or
+// "logos:vue".
+async function checkIconSet(
+  iconSet: string,
+  sourceFiles: string[],
+): Promise<string[]> {
+  const name = escapeRegex(iconSet);
+  // eslint-disable-next-line security/detect-non-literal-regexp -- escaped package name slice
+  const icon = new RegExp(
+    String.raw`(?:~|virtual:)icons/${name}/|\bi-${name}[-:]|["'\x60]${name}:[a-z\d]`,
+    'u',
+  );
+  const file = await findFileContaining(sourceFiles, icon);
+  return file === undefined ? [] : [`${file} (icon)`];
+}
+
 // Packages a build or release tool loads on its own
 async function checkImplicitUsage(
   dependency: string,
@@ -1306,6 +1334,10 @@ async function checkImplicitUsage(
   }
   if (dependency === '@astrojs/check') {
     return scriptsMatching(/\bastro\s+check\b/u, context);
+  }
+  const iconSets = '@iconify-json/';
+  if (dependency.startsWith(iconSets)) {
+    return checkIconSet(dependency.slice(iconSets.length), sourceFiles);
   }
   const changelog = 'conventional-changelog-';
   return dependency.startsWith(changelog)

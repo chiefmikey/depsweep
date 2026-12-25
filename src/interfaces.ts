@@ -6,6 +6,8 @@ export interface DependencyContext {
   dependencyGraph?: Map<string, Set<string>>; // Added dependencyGraph
   /** Directories whose node_modules may hold a package; projectRoot alone when absent. */
   manifestDirectories?: (packageName: string) => readonly string[];
+  /** Directories of the workspace's own packages, by name; read when one is not installed. */
+  workspacePackages?: ReadonlyMap<string, string>;
   /** Keys cached results when projectRoot is not the package being judged. */
   cacheScope?: string;
 }

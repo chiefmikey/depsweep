@@ -35,6 +35,8 @@ export interface ScanPlan {
   /** Every member of the workspace, scanned or not. */
   readonly memberDirectories: readonly string[];
   readonly rootDependencies: readonly string[];
+  /** Directory of every named member of the workspace, scanned or not. */
+  readonly workspacePackages: ReadonlyMap<string, string>;
   /** Which members declare each dependency (workspace scans only). */
   readonly declaredBy: ReadonlyMap<string, readonly string[]>;
 }
@@ -108,9 +110,25 @@ function relativePosix(from: string, to: string): string {
   return path.relative(from, to).split(path.sep).join('/');
 }
 
+// The manifest of every member of the workspace, by directory.
+async function readMemberManifests(
+  directories: readonly string[],
+): Promise<Map<string, Record<string, unknown>>> {
+  const manifests = new Map<string, Record<string, unknown>>();
+  for (const directory of directories) {
+    manifests.set(
+      directory,
+      // eslint-disable-next-line no-await-in-loop -- one small file per member
+      await readManifest(path.join(directory, FILE_PATTERNS.PACKAGE_JSON)),
+    );
+  }
+  return manifests;
+}
+
 // The members of a workspace root scan, without those --ignore covers.
 async function loadMembers(
-  workspace: Workspace,
+  root: string,
+  manifests: ReadonlyMap<string, Record<string, unknown>>,
   isIgnored: (relativePath: string) => boolean,
 ): Promise<{
   members: ScanPackage[];
@@ -118,20 +136,15 @@ async function loadMembers(
 }> {
   const members: ScanPackage[] = [];
   const declaredBy = new Map<string, string[]>();
-  for (const directory of workspace.packages) {
+  for (const [directory, manifest] of manifests) {
     // eslint-disable-next-line no-await-in-loop -- keeps warnings in path order
-    const member = await loadPackage(
-      directory,
-      workspace.root,
-      // eslint-disable-next-line no-await-in-loop -- one small file per member
-      await readManifest(path.join(directory, FILE_PATTERNS.PACKAGE_JSON)),
-    );
+    const member = await loadPackage(directory, root, manifest);
     for (const dependency of member.dependencies) {
       const declaring = declaredBy.get(dependency) ?? [];
       declaring.push(directory);
       declaredBy.set(dependency, declaring);
     }
-    const relative = relativePosix(workspace.root, directory);
+    const relative = relativePosix(root, directory);
     // The second test covers "dir/*", which names the contents only.
     if (!isIgnored(relative) && !isIgnored(`${relative}/_`)) {
       members.push(member);
@@ -167,10 +180,11 @@ export async function planScan(options: {
     manifest,
   );
 
-  const { declaredBy, members } =
-    workspace !== undefined && isWorkspaceScan
-      ? await loadMembers(workspace, ignoreMatcher(ignore))
-      : { declaredBy: new Map<string, string[]>(), members: [] };
+  const memberDirectories = workspace?.packages ?? [];
+  const manifests = await readMemberManifests(memberDirectories);
+  const { declaredBy, members } = isWorkspaceScan
+    ? await loadMembers(directory, manifests, ignoreMatcher(ignore))
+    : { declaredBy: new Map<string, string[]>(), members: [] };
 
   let rootDependencies: string[] = [];
   if (isWorkspaceScan) {
@@ -190,9 +204,14 @@ export async function planScan(options: {
     directory,
     ignore,
     isWorkspaceScan,
-    memberDirectories: workspace?.packages ?? [],
+    memberDirectories,
     packages: [primary, ...members],
     rootDependencies,
+    workspacePackages: new Map(
+      [...manifests].flatMap(([member, { name }]) =>
+        typeof name === 'string' ? [[name, member] as const] : [],
+      ),
+    ),
     workspaceRoot,
   };
 }
@@ -318,11 +337,10 @@ async function analysesFor(
   shared: Analysis | undefined,
 ): Promise<readonly [Analysis, ...Analysis[]]> {
   const own = files.own.get(scanned.directory) ?? [];
-  const context = await getPackageContext(
-    scanned.packageJsonPath,
-    plan.ignore,
-    own,
-  );
+  const context: DependencyContext = {
+    ...(await getPackageContext(scanned.packageJsonPath, plan.ignore, own)),
+    workspacePackages: plan.workspacePackages,
+  };
   const root = plan.workspaceRoot;
   if (root === undefined) {
     return [{ context, files: own }];
@@ -346,6 +364,7 @@ async function analysesFor(
         ...shared.context,
         cacheScope: `shared:${scanned.directory}`,
         manifestDirectories,
+        workspacePackages: plan.workspacePackages,
       },
       files: shared.files,
     });

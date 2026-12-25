@@ -81,7 +81,6 @@ jest.mock('../../src/constants.js', () => ({
 // Import after mocking
 import {
   getDependencyInfo,
-  getWorkspaceInfo,
   getTSConfig,
   findClosestPackageJson,
   getSourceFiles,
@@ -156,27 +155,6 @@ describe('Precision Coverage Tests', () => {
           sourceFiles,
           topLevelDependencies,
         );
-
-        expect(result).toBeDefined();
-      });
-    });
-
-    describe('getWorkspaceInfo', () => {
-      it('should handle workspaces with string array', async () => {
-        mockFs.readFile.mockResolvedValue(
-          JSON.stringify({
-            workspaces: ['packages/*', 'apps/*'],
-          }),
-        );
-
-        mockPath.dirname.mockReturnValue('/test');
-        mockPath.join.mockImplementation((...args) => args.join('/'));
-
-        (globby as any).mockResolvedValue([
-          '/test/packages/package-a/package.json',
-        ]);
-
-        const result = await getWorkspaceInfo('/test/package.json');
 
         expect(result).toBeDefined();
       });

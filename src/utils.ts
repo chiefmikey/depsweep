@@ -23,7 +23,6 @@ import type {
   DependencyInfo,
   PackageJson,
   ProgressOptions,
-  WorkspaceInfo,
 } from './interfaces.js';
 import {
   MemoryOptimizer,
@@ -583,23 +582,30 @@ function extractBinNames(
   return [];
 }
 
-async function readDependencyManifest(
+// The installed manifest of a package, from the first node_modules that has one.
+async function readInstalledManifest(
   dependency: string,
-  projectRoot: string,
-): Promise<NpmPackageManifest | undefined> {
-  try {
-    const depPackagePath = path.join(
-      projectRoot,
-      'node_modules',
+  context: DependencyContext,
+): Promise<{ file: string; manifest: NpmPackageManifest } | undefined> {
+  const directories = context.manifestDirectories?.(dependency) ?? [
+    context.projectRoot,
+  ];
+  for (const directory of directories) {
+    const file = path.join(
+      directory,
+      FILE_PATTERNS.NODE_MODULES,
       dependency,
       FILE_PATTERNS.PACKAGE_JSON,
     );
-    const content = await readFile(depPackagePath, 'utf8');
-    const manifest: unknown = JSON.parse(content);
-    return isRecord(manifest) ? manifest : undefined;
-  } catch {
-    return undefined;
+    try {
+      // eslint-disable-next-line no-await-in-loop -- the first readable manifest wins
+      const manifest: unknown = JSON.parse(await readFile(file, 'utf8'));
+      return isRecord(manifest) ? { file, manifest } : undefined;
+    } catch {
+      // not installed here
+    }
   }
+  return undefined;
 }
 
 // Likely command names of a package whose manifest is unavailable.
@@ -642,7 +648,8 @@ async function checkBinaryCliUsage(
   const scriptsMatch = [
     `${path.join(projectRoot, FILE_PATTERNS.PACKAGE_JSON)} (scripts:bin)`,
   ];
-  const depPackage = await readDependencyManifest(dependency, projectRoot);
+  const installed = await readInstalledManifest(dependency, context);
+  const depPackage = installed?.manifest;
 
   // Not installed: only the scripts are checked against the guessed names.
   if (depPackage === undefined) {
@@ -1040,51 +1047,18 @@ async function checkFrameworkPluginConventions(
   return [];
 }
 
-async function findPeerDependencyPath(
-  dependency: string,
-  otherDep: string,
-  projectRoot: string,
-): Promise<string | undefined> {
-  try {
-    const otherPackagePath = path.join(
-      projectRoot,
-      'node_modules',
-      otherDep,
-      FILE_PATTERNS.PACKAGE_JSON,
-    );
-    const otherPackageContent = await readFile(otherPackagePath, 'utf8');
-    const rawOther: unknown = JSON.parse(otherPackageContent);
-    if (!isRecord(rawOther)) {
-      return undefined;
-    }
-    const manifest = rawOther as NpmPackageManifest;
-    if (
-      manifest.peerDependencies !== undefined &&
-      dependency in manifest.peerDependencies
-    ) {
-      return `${otherPackagePath} (required peer)`;
-    }
-  } catch {
-    // package.json not found or not parseable; skip
-  }
-  return undefined;
-}
-
 async function checkPeerDependencyRequirement(
   dependency: string,
   topLevelDependencies: Set<string>,
-  projectRoot: string,
+  context: DependencyContext,
 ): Promise<string[]> {
   const otherDeps = [...topLevelDependencies].filter((d) => d !== dependency);
   for (const otherDep of otherDeps) {
     // eslint-disable-next-line no-await-in-loop -- sequential peer dep check; early exit on first match
-    const peerDepPath = await findPeerDependencyPath(
-      dependency,
-      otherDep,
-      projectRoot,
-    );
-    if (peerDepPath !== undefined) {
-      return [peerDepPath];
+    const installed = await readInstalledManifest(otherDep, context);
+    const peers = installed?.manifest.peerDependencies;
+    if (installed !== undefined && peers !== undefined && dependency in peers) {
+      return [`${installed.file} (required peer)`];
     }
   }
   return [];
@@ -1458,7 +1432,7 @@ async function detectDependencyUsage(
   return checkPeerDependencyRequirement(
     dependency,
     topLevelDependencies,
-    context.projectRoot,
+    context,
   );
 }
 
@@ -1511,7 +1485,7 @@ export async function getDependencyInfo(
   }
 
   const cacheKey = StringOptimizer.intern(
-    `${context.projectRoot}:${dependency}`,
+    `${context.cacheScope ?? context.projectRoot}:${dependency}`,
   );
   const cached = depInfoCache.get(cacheKey);
   if (cached !== undefined) {
@@ -1578,59 +1552,8 @@ export async function getDependencyInfo(
 }
 
 // ---------------------------------------------------------------------------
-// Workspace / monorepo helpers
+// The package being scanned
 // ---------------------------------------------------------------------------
-
-async function getWorkspacesFromPackageJson(
-  packageJsonPath: string,
-): Promise<string[] | undefined> {
-  try {
-    const content = await readFile(packageJsonPath, 'utf8');
-    const rawPkg: unknown = JSON.parse(content);
-    if (!isRecord(rawPkg)) {
-      return undefined;
-    }
-    const pkg = rawPkg as { workspaces?: string[] };
-    return pkg.workspaces;
-  } catch {
-    return undefined;
-  }
-}
-
-export async function getWorkspaceInfo(
-  packageJsonPath: string,
-): Promise<WorkspaceInfo | undefined> {
-  try {
-    const content = await readFile(packageJsonPath);
-    const rawPkg: unknown = JSON.parse(content.toString('utf8'));
-    if (!isRecord(rawPkg)) {
-      return undefined;
-    }
-    const package_ = rawPkg as PackageJson;
-
-    if (package_.workspaces === undefined) {
-      return undefined;
-    }
-
-    const patterns = Array.isArray(package_.workspaces)
-      ? package_.workspaces
-      : package_.workspaces.packages;
-
-    const packagePaths = await globby(patterns, {
-      cwd: path.dirname(packageJsonPath),
-      expandDirectories: false,
-      ignore: ['node_modules'],
-      onlyDirectories: true,
-    });
-
-    return {
-      packages: packagePaths,
-      root: packageJsonPath,
-    };
-  } catch {
-    return undefined;
-  }
-}
 
 export async function findClosestPackageJson(
   startDirectory: string,
@@ -1644,48 +1567,6 @@ export async function findClosestPackageJson(
     // eslint-disable-next-line unicorn/no-process-exit -- intentional CLI exit on missing package.json
     process.exit(1);
   }
-
-  let currentDirectory = path.dirname(packageJsonPath);
-  let parentDirectory = path.dirname(currentDirectory);
-
-  while (parentDirectory !== currentDirectory) {
-    const potentialRootPackageJson = path.join(
-      parentDirectory,
-      FILE_PATTERNS.PACKAGE_JSON,
-    );
-    // eslint-disable-next-line no-await-in-loop -- sequential directory traversal up the tree
-    const workspaces = await getWorkspacesFromPackageJson(
-      potentialRootPackageJson,
-    );
-    if (workspaces !== undefined) {
-      // eslint-disable-next-line no-console -- informational CLI output for monorepo detection
-      console.log(chalk.yellow(MESSAGES.monorepoDetected));
-      return potentialRootPackageJson;
-    }
-
-    // eslint-disable-next-line no-await-in-loop -- sequential directory traversal up the tree
-    const workspaceInfo = await getWorkspaceInfo(potentialRootPackageJson);
-    if (workspaceInfo !== undefined) {
-      const relativePath = path.relative(
-        path.dirname(workspaceInfo.root),
-        packageJsonPath,
-      );
-      const isWorkspacePackage = workspaceInfo.packages.some(
-        (p: string) => relativePath.startsWith(p) || p.startsWith(relativePath),
-      );
-
-      if (isWorkspacePackage) {
-        // eslint-disable-next-line no-console -- informational CLI output for monorepo detection
-        console.log(chalk.yellow('\nMonorepo workspace package detected.'));
-        // eslint-disable-next-line no-console -- informational CLI output for monorepo detection
-        console.log(chalk.yellow(`Root: ${workspaceInfo.root}`));
-        return packageJsonPath;
-      }
-    }
-    currentDirectory = parentDirectory;
-    parentDirectory = path.dirname(currentDirectory);
-  }
-
   return packageJsonPath;
 }
 
@@ -1828,16 +1709,19 @@ export async function getDependencies(
 export async function getSourceFiles(
   projectDirectory: string,
   ignorePatterns: string[] = [],
+  // shallow: only the files directly in projectDirectory
+  { shallow = false }: { readonly shallow?: boolean } = {},
 ): Promise<string[]> {
   // "dir", "dir/" and "dir/**" all exclude the folder and its contents.
   const userIgnores = ignorePatterns.flatMap((pattern) => {
     const trimmed = pattern.replace(/^\.\//u, '').replace(/\/+$/u, '');
     return trimmed === '' ? [] : [trimmed, `${trimmed}/**`];
   });
-  const files = await globby(['**/*'], {
+  const files = await globby([shallow ? '*' : '**/*'], {
     absolute: true,
     cwd: projectDirectory,
     dot: true,
+    expandDirectories: false,
     followSymbolicLinks: false,
     gitignore: true,
     ignore: [
@@ -1882,6 +1766,8 @@ export async function getSourceFiles(
 export async function getPackageContext(
   packageJsonPath: string,
   ignorePatterns: string[] = [],
+  // The files of the package when the caller has already listed them
+  files?: string[],
 ): Promise<DependencyContext> {
   const projectDirectory = path.dirname(packageJsonPath);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- config files have arbitrary shapes
@@ -1893,7 +1779,8 @@ export async function getPackageContext(
     dependencyGraph.set(dep, new Set<string>());
   }
 
-  const allFiles = await getSourceFiles(projectDirectory, ignorePatterns);
+  const allFiles =
+    files ?? (await getSourceFiles(projectDirectory, ignorePatterns));
 
   for (const file of allFiles) {
     if (isConfigFile(file)) {

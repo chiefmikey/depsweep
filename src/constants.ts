@@ -14,8 +14,6 @@ export const MESSAGES = {
   installTime: 'Total Install Time:',
   measureComplete: 'Measurement complete',
   measuringImpact: 'Impact Analysis',
-  monorepoDetected: '\nMonorepo detected, using root package.json',
-  monorepoWorkspaceDetected: '\nMonorepo workspace package detected',
   noChangesMade: 'No changes made',
   noNodeModules:
     'node_modules not found: install dependencies first for accurate results',

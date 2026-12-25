@@ -85,7 +85,6 @@ jest.mock('../../src/constants.js', () => ({
 // Import after mocking
 import {
   getDependencyInfo,
-  getWorkspaceInfo,
   getTSConfig,
   findClosestPackageJson,
 } from '../../src/utils.js';
@@ -205,80 +204,6 @@ describe('Remaining Coverage Tests', () => {
     });
   });
 
-  describe('getWorkspaceInfo - Edge Cases', () => {
-    it('should handle workspaces with string array', async () => {
-      const mockPackageJson = {
-        workspaces: ['packages/*', 'apps/*', 'libs/*'],
-      };
-
-      mockFs.readFile.mockReset();
-      mockPath.dirname.mockReset();
-      mockGlobby.mockReset();
-
-      mockFs.readFile.mockResolvedValue(JSON.stringify(mockPackageJson));
-      mockPath.dirname.mockReturnValue('/test');
-      mockGlobby.mockResolvedValue([
-        '/test/packages/package-a',
-        '/test/apps/app-a',
-        '/test/libs/lib-a',
-      ]);
-
-      const result = await getWorkspaceInfo('/test/package.json');
-
-      expect(result).toBeDefined();
-      if (result) {
-        expect(result.packages).toHaveLength(3);
-      }
-    });
-
-    it('should handle workspaces with packages object', async () => {
-      const mockPackageJson = {
-        workspaces: {
-          packages: ['packages/*', 'apps/*'],
-        },
-      };
-
-      mockFs.readFile.mockReset();
-      mockPath.dirname.mockReset();
-      mockGlobby.mockReset();
-
-      mockFs.readFile.mockResolvedValue(JSON.stringify(mockPackageJson));
-      mockPath.dirname.mockReturnValue('/test');
-      mockGlobby.mockResolvedValue([
-        '/test/packages/package-a',
-        '/test/apps/app-a',
-      ]);
-
-      const result = await getWorkspaceInfo('/test/package.json');
-
-      expect(result).toBeDefined();
-      if (result) {
-        expect(result.packages).toHaveLength(2);
-      }
-    });
-
-    it('should handle empty workspaces', async () => {
-      const mockPackageJson = {
-        workspaces: [],
-      };
-
-      mockFs.readFile.mockReset();
-      mockPath.dirname.mockReset();
-      mockGlobby.mockReset();
-
-      mockFs.readFile.mockResolvedValue(JSON.stringify(mockPackageJson));
-      mockPath.dirname.mockReturnValue('/test');
-      mockGlobby.mockResolvedValue([]);
-
-      const result = await getWorkspaceInfo('/test/package.json');
-
-      expect(result).toBeDefined();
-      if (result) {
-        expect(result.packages).toHaveLength(0);
-      }
-    });
-  });
-
   describe('getTSConfig - Edge Cases', () => {
     it('should handle complex tsconfig.json', async () => {
       const mockTSConfig = {
@@ -297,7 +222,7 @@ describe('Remaining Coverage Tests', () => {
       };
 
       // Clear previous mocks
-      mockFs.readFile.mockClear();
+      mockFs.readFile.mockReset();
       mockPath.join.mockClear();
 
       mockFs.readFile.mockResolvedValue(JSON.stringify(mockTSConfig));
@@ -310,7 +235,7 @@ describe('Remaining Coverage Tests', () => {
 
     it('should handle tsconfig.json with comments', async () => {
       // Clear previous mocks
-      mockFs.readFile.mockClear();
+      mockFs.readFile.mockReset();
       mockPath.join.mockClear();
 
       // Mock readFile to return JSON with comments (which would normally fail)

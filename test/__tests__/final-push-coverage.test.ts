@@ -81,7 +81,6 @@ jest.mock('../../src/constants.js', () => ({
 // Import after mocking
 import {
   getDependencyInfo,
-  getWorkspaceInfo,
   getTSConfig,
   findClosestPackageJson,
   getSourceFiles,
@@ -162,53 +161,6 @@ describe('Final Push Coverage Tests', () => {
         );
 
         expect(result).toBeDefined();
-      });
-
-      it('should cover getWorkspaceInfo with string array workspaces', async () => {
-        mockFs.readFile.mockResolvedValue(
-          JSON.stringify({
-            workspaces: ['packages/*', 'apps/*', 'libs/*', 'tools/*'],
-          }),
-        );
-
-        mockPath.dirname.mockReturnValue('/test');
-        mockPath.join.mockImplementation((...args) => args.join('/'));
-
-        (globby as any).mockResolvedValue([
-          '/test/packages/package-a/package.json',
-          '/test/apps/app-a/package.json',
-          '/test/libs/lib-a/package.json',
-        ]);
-
-        const result = await getWorkspaceInfo('/test/package.json');
-
-        expect(result).toBeDefined();
-        expect(result?.packages).toBeDefined();
-      });
-
-      it('should cover getWorkspaceInfo with packages object workspaces', async () => {
-        mockFs.readFile.mockResolvedValue(
-          JSON.stringify({
-            workspaces: {
-              packages: ['packages/*'],
-              apps: ['apps/*'],
-              libs: ['libs/*'],
-            },
-          }),
-        );
-
-        mockPath.dirname.mockReturnValue('/test');
-        mockPath.join.mockImplementation((...args) => args.join('/'));
-
-        (globby as any).mockResolvedValue([
-          '/test/packages/package-a/package.json',
-          '/test/apps/app-a/package.json',
-        ]);
-
-        const result = await getWorkspaceInfo('/test/package.json');
-
-        expect(result).toBeDefined();
-        expect(result?.packages).toBeDefined();
       });
 
       it('should cover getTSConfig with complex configuration', async () => {

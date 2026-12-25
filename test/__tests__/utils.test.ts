@@ -1,6 +1,5 @@
 import {
   getDependencyInfo,
-  getWorkspaceInfo,
   findClosestPackageJson,
   getDependencies,
   getPackageContext,
@@ -331,13 +330,6 @@ describe('Utility Functions', () => {
     it('should get dependency information correctly', async () => {
       // Mock implementation
       expect(typeof getDependencyInfo).toBe('function');
-    });
-  });
-
-  describe('getWorkspaceInfo', () => {
-    it('should get workspace information correctly', async () => {
-      // Mock implementation
-      expect(typeof getWorkspaceInfo).toBe('function');
     });
   });
 

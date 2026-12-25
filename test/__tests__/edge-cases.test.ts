@@ -6,7 +6,6 @@ import {
 } from '../../src/helpers';
 import {
   getDependencyInfo,
-  getWorkspaceInfo,
   findClosestPackageJson,
   getDependencies,
   getPackageContext,

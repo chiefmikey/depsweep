@@ -79,7 +79,6 @@ const mockExit = jest
 // Import after mocking
 import {
   getDependencyInfo,
-  getWorkspaceInfo,
   getTSConfig,
   findClosestPackageJson,
 } from '../../src/utils.js';
@@ -169,40 +168,6 @@ describe('Coverage Gaps Tests', () => {
     });
   });
 
-  describe('getWorkspaceInfo', () => {
-    it('should handle workspaces with packages array', async () => {
-      const mockPackageJson = {
-        workspaces: {
-          packages: ['packages/*', 'apps/*'],
-        },
-      };
-
-      mockFs.readFile.mockReset();
-      mockPath.dirname.mockReset();
-      mockGlobby.mockReset();
-
-      mockFs.readFile.mockResolvedValue(JSON.stringify(mockPackageJson));
-      mockPath.dirname.mockReturnValue('/test');
-      mockGlobby.mockResolvedValue([
-        '/test/packages/package-a',
-        '/test/apps/app-a',
-      ]);
-
-      const result = await getWorkspaceInfo('/test/package.json');
-
-      expect(result).toBeDefined();
-      expect(result?.packages).toHaveLength(2);
-    });
-
-    it('should handle errors gracefully', async () => {
-      mockFs.readFile.mockRejectedValue(new Error('File not found'));
-
-      const result = await getWorkspaceInfo('/test/package.json');
-
-      expect(result).toBeUndefined();
-    });
-  });
-
   describe('getTSConfig', () => {
     it('should parse tsconfig.json successfully', async () => {
       const mockTSConfig = {
@@ -213,7 +178,7 @@ describe('Coverage Gaps Tests', () => {
       };
 
       // Clear any previous mocks
-      mockFs.readFile.mockClear();
+      mockFs.readFile.mockReset();
       mockPath.join.mockClear();
 
       mockFs.readFile.mockResolvedValue(JSON.stringify(mockTSConfig));

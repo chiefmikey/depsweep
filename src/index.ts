@@ -3,8 +3,8 @@
 // Phase 3 lint cleanup complete: all src files now pass eslint with 0 errors, 0 warnings.
 
 import { execSync, type ExecSyncOptions } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync, rmSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { stdin as input, stdout as output } from 'node:process';
@@ -322,6 +322,22 @@ async function readRootManifest(
   }
 }
 
+// process.exit() skips "finally" blocks, so errors and signals need this too.
+function removeOnExit(directory: string): void {
+  process.once('exit', () => {
+    try {
+      rmSync(directory, {
+        force: true,
+        maxRetries: 5,
+        recursive: true,
+        retryDelay: 200,
+      });
+    } catch {
+      console.error(chalk.yellow(`Could not remove ${directory}`));
+    }
+  });
+}
+
 // Clone a GitHub repo and install dependencies for isolated scanning
 async function cloneAndInstall(
   target: string,
@@ -332,6 +348,8 @@ async function cloneAndInstall(
     os.tmpdir(),
     `depsweep-${target.replace('/', '-')}-${Date.now()}`,
   );
+
+  removeOnExit(temporaryDirectory);
 
   log(chalk.blue(`Cloning ${target}...`));
   const execOptions: ExecSyncOptions = { stdio: 'pipe', timeout: 120_000 };
@@ -368,7 +386,6 @@ async function main(): Promise<void> {
   const performanceMonitor = PerformanceMonitor.getInstance();
   const memoryOptimizer = MemoryOptimizer.getInstance();
   let savedConsoleLog: typeof console.log | undefined;
-  let isolatedCloneDirectory: string | null = null;
 
   try {
     performanceMonitor.startTimer('totalExecution');
@@ -471,9 +488,8 @@ async function main(): Promise<void> {
 
     if (isRemote) {
       // Isolated mode: clone, install, scan
-      isolatedCloneDirectory = await cloneAndInstall(target, console.log);
-      packageJsonPath = path.join(isolatedCloneDirectory, 'package.json');
-      projectDirectory = isolatedCloneDirectory;
+      projectDirectory = await cloneAndInstall(target, console.log);
+      packageJsonPath = path.join(projectDirectory, 'package.json');
       options.dryRun = true; // Always dry-run for remote repos
     } else {
       packageJsonPath = await findClosestPackageJson(process.cwd());
@@ -685,15 +701,6 @@ async function main(): Promise<void> {
     console.error(chalk.red(MESSAGES.fatalError), error);
     cleanup(1);
     process.exit(1);
-  } finally {
-    // Clean up isolated clone directory
-    if (isolatedCloneDirectory !== null) {
-      try {
-        await rm(isolatedCloneDirectory, { force: true, recursive: true });
-      } catch {
-        // Best-effort cleanup
-      }
-    }
   }
 }
 

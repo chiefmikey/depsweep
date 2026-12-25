@@ -289,6 +289,8 @@ export const DEPENDENCY_PATTERNS = {
 };
 
 export const FILE_PATTERNS = {
+  BUN_LOCK: 'bun.lock',
+  BUN_LOCK_BINARY: 'bun.lockb',
   CONFIG_REGEX: /\.(config|rc)(\.|\b)/u,
   NODE_MODULES: 'node_modules',
   PACKAGE_JSON: 'package.json',
@@ -298,6 +300,7 @@ export const FILE_PATTERNS = {
 };
 
 export const PACKAGE_MANAGERS = {
+  BUN: 'bun',
   NPM: 'npm',
   PNPM: 'pnpm',
   YARN: 'yarn',

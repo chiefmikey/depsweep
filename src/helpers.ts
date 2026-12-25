@@ -727,18 +727,20 @@ export function safeExecSync(
 export async function detectPackageManager(
   projectDirectory: string,
 ): Promise<string> {
-  if (
-    await access(path.join(projectDirectory, FILE_PATTERNS.YARN_LOCK))
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    return PACKAGE_MANAGERS.YARN;
-  } else if (
-    await access(path.join(projectDirectory, FILE_PATTERNS.PNPM_LOCK))
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    return PACKAGE_MANAGERS.PNPM;
+  const lockFiles = [
+    [FILE_PATTERNS.YARN_LOCK, PACKAGE_MANAGERS.YARN],
+    [FILE_PATTERNS.PNPM_LOCK, PACKAGE_MANAGERS.PNPM],
+    [FILE_PATTERNS.BUN_LOCK, PACKAGE_MANAGERS.BUN],
+    [FILE_PATTERNS.BUN_LOCK_BINARY, PACKAGE_MANAGERS.BUN],
+  ] as const;
+  for (const [lockFile, packageManager] of lockFiles) {
+    try {
+      // eslint-disable-next-line no-await-in-loop -- the first lock file found wins
+      await access(path.join(projectDirectory, lockFile));
+      return packageManager;
+    } catch {
+      // try the next one
+    }
   }
   return PACKAGE_MANAGERS.NPM;
 }
@@ -776,6 +778,7 @@ export function buildRemovalCommand(options: {
     case PACKAGE_MANAGERS.NPM: {
       return [packageManager, 'uninstall', ...names];
     }
+    case PACKAGE_MANAGERS.BUN:
     case PACKAGE_MANAGERS.PNPM: {
       return [packageManager, 'remove', ...names];
     }

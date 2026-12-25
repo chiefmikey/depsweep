@@ -46,6 +46,7 @@ jobs:
           node-version: '22.18.0' # the engines.node floor
           cache: npm
       - run: npm ci
+      - run: npm install -g npm@11 # remote scans refuse the npm 10 that Node 22 has
       - run: npm run build
       - run: npm test -- --coverage=false
       - run: npm run smoke

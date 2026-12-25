@@ -12,8 +12,6 @@ describe('Constants and Helper Functions', () => {
     it('should contain all required message keys', () => {
       expect(MESSAGES).toHaveProperty('title');
       expect(MESSAGES).toHaveProperty('noPackageJson');
-      expect(MESSAGES).toHaveProperty('monorepoDetected');
-      expect(MESSAGES).toHaveProperty('monorepoWorkspaceDetected');
       expect(MESSAGES).toHaveProperty('analyzingDependencies');
       expect(MESSAGES).toHaveProperty('fatalError');
       expect(MESSAGES).toHaveProperty('noUnusedDependencies');

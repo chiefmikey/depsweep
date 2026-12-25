@@ -4,6 +4,12 @@ export interface DependencyContext {
   configs?: Record<string, any>;
   projectRoot: string;
   dependencyGraph?: Map<string, Set<string>>; // Added dependencyGraph
+  /** Directories whose node_modules may hold a package; projectRoot alone when absent. */
+  manifestDirectories?: (packageName: string) => readonly string[];
+  /** Directories of the workspace's own packages, by name; read when one is not installed. */
+  workspacePackages?: ReadonlyMap<string, string>;
+  /** Keys cached results when projectRoot is not the package being judged. */
+  cacheScope?: string;
 }
 
 export interface PackageJson {
@@ -15,11 +21,6 @@ export interface PackageJson {
   scripts?: Record<string, string>;
   repository?: { url: string };
   homepage?: string;
-}
-
-export interface WorkspaceInfo {
-  root: string;
-  packages: string[];
 }
 
 export interface ProgressOptions {
@@ -45,6 +46,8 @@ export interface ScanResult {
   protectedDependencies: string[];
   timestamp: string;
   version: string;
+  /** Members of a workspace root scan */
+  workspaces?: WorkspacePackageResult[];
 }
 
 export type DepCategory = 'dependency' | 'devDependency';
@@ -92,4 +95,20 @@ export interface GlobalScanResult {
   parentDownloads: number | null;
   timestamp: string;
   version: string;
+  /** Members of a workspace root scan */
+  workspaces?: WorkspacePackageResult[];
+}
+
+export interface PackageResult {
+  project: string;
+  totalDependencies: number;
+  // UnusedDepInfo and parentDownloads come with --measure-impact
+  unusedDependencies: string[] | UnusedDepInfo[];
+  protectedDependencies: string[];
+  parentDownloads?: number | null;
+}
+
+export interface WorkspacePackageResult extends PackageResult {
+  /** Posix path relative to the workspace root */
+  path: string;
 }

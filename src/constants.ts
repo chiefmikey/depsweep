@@ -14,8 +14,6 @@ export const MESSAGES = {
   installTime: 'Total Install Time:',
   measureComplete: 'Measurement complete',
   measuringImpact: 'Impact Analysis',
-  monorepoDetected: '\nMonorepo detected, using root package.json',
-  monorepoWorkspaceDetected: '\nMonorepo workspace package detected',
   noChangesMade: 'No changes made',
   noNodeModules:
     'node_modules not found: install dependencies first for accurate results',
@@ -291,6 +289,8 @@ export const DEPENDENCY_PATTERNS = {
 };
 
 export const FILE_PATTERNS = {
+  BUN_LOCK: 'bun.lock',
+  BUN_LOCK_BINARY: 'bun.lockb',
   CONFIG_REGEX: /\.(config|rc)(\.|\b)/u,
   NODE_MODULES: 'node_modules',
   PACKAGE_JSON: 'package.json',
@@ -300,6 +300,7 @@ export const FILE_PATTERNS = {
 };
 
 export const PACKAGE_MANAGERS = {
+  BUN: 'bun',
   NPM: 'npm',
   PNPM: 'pnpm',
   YARN: 'yarn',

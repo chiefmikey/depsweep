@@ -3,267 +3,168 @@
 /**
  * generate-report.js
  *
- * Reads a DepSweep ScanResult JSON (from stdin or a file path argument)
- * and outputs a formatted markdown report to stdout.
+ * Reads DepSweep scan JSON (from stdin or a file path argument) and outputs a
+ * formatted markdown report to stdout.
  *
  * Usage:
  *   cat scan-result.json | node scripts/generate-report.js
  *   node scripts/generate-report.js scan-result.json
  */
 
-import { readFileSync } from 'node:fs';
+import {
+  DEV_NOTE,
+  MAX_OUTPUT,
+  code,
+  dependencyTable,
+  impactRows,
+  readInput,
+  readPackages,
+} from './report-data.js';
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const TITLE = '# DepSweep Scan Report';
+const NO_DATA = `${TITLE}\n\n> No scan data provided.\n`;
+const PROTECTED_LIMIT = 10;
 
-function formatBytes(bytes) {
-  if (bytes == null || Number.isNaN(bytes)) return '0 B';
-  if (bytes === 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(Math.abs(bytes)) / Math.log(1024));
-  const idx = Math.min(i, units.length - 1);
-  const value = bytes / 1024 ** idx;
-  return `${value.toFixed(1)} ${units[idx]}`;
-}
-
-function formatTime(seconds) {
-  if (seconds == null || Number.isNaN(seconds)) return '0.00s';
-  return `${Number(seconds).toFixed(2)}s`;
-}
-
-function formatDate(iso) {
-  if (!iso) return 'unknown';
-  try {
-    const d = new Date(iso);
-    return d.toISOString().split('T')[0];
-  } catch {
-    return 'unknown';
-  }
-}
-
-function num(v, decimals) {
-  if (v == null || Number.isNaN(v)) return '0';
-  if (decimals != null) return Number(v).toFixed(decimals);
-  return Number(v).toFixed(2);
-}
-
-function dollar(v) {
-  if (v == null || Number.isNaN(v)) return '$0.00';
-  return `$${Number(v).toFixed(2)}`;
-}
+const plural = (n, one, many = `${one}s`) => (n === 1 ? one : many);
 
 // ---------------------------------------------------------------------------
 // Report sections
 // ---------------------------------------------------------------------------
 
-function buildHeader(data) {
+function formatDate(iso) {
+  const date = new Date(typeof iso === 'string' ? iso : Number.NaN);
+  return Number.isNaN(date.getTime())
+    ? undefined
+    : date.toISOString().split('T')[0];
+}
+
+/** Undefined when any package lacks a total: a partial sum would mislead. */
+function totalDependencies(packages) {
+  return packages.every((pkg) => pkg.total !== undefined)
+    ? packages.reduce((sum, pkg) => sum + pkg.total, 0)
+    : undefined;
+}
+
+function buildHeader(data, packages) {
   const lines = [];
-  lines.push('# 🧹 DepSweep Scan Report');
-  lines.push('');
-  lines.push(`**Project:** \`${data.project || 'unknown'}\`  `);
-  lines.push(`**Scanned:** ${formatDate(data.timestamp)}  `);
+  const date = formatDate(data.timestamp);
+  const total = totalDependencies(packages);
+
+  if (data.project) lines.push(`**Project:** ${code(data.project)}`);
+  if (date) lines.push(`**Scanned:** ${date}`);
   if (data.packageManager) {
-    lines.push(`**Package Manager:** ${data.packageManager}  `);
+    lines.push(`**Package Manager:** ${code(data.packageManager, 20)}`);
   }
-  if (data.totalDependencies != null) {
-    lines.push(`**Total Dependencies:** ${data.totalDependencies}  `);
+  if (packages.length > 1) {
+    const withUnused = packages.filter((pkg) => pkg.unused.length > 0).length;
+    const unused = packages.reduce((sum, pkg) => sum + pkg.unused.length, 0);
+    lines.push(`**Packages Scanned:** ${packages.length}`);
+    if (total !== undefined) {
+      lines.push(`**Total Dependencies (all packages):** ${total}`);
+    }
+    lines.push(
+      `**Unused Dependencies (all packages):** ${unused === 0 ? 'none' : `${unused}, in ${withUnused} ${plural(withUnused, 'package')}`}`,
+    );
+  } else if (total !== undefined) {
+    lines.push(`**Total Dependencies:** ${total}`);
   }
-  return lines.join('\n');
+
+  // Two trailing spaces are a markdown line break.
+  return [TITLE, lines.join('  \n')].filter(Boolean).join('\n\n');
 }
 
-function buildCleanReport(data) {
-  const lines = [];
-  lines.push(buildHeader(data));
-  lines.push('');
-  lines.push('## ✅ No unused dependencies found!');
-  lines.push('');
-  const total = data.totalDependencies != null ? data.totalDependencies : '?';
-  lines.push(
-    `Your project is clean. All ${total} dependencies are being used.`,
+function buildImpact(packages) {
+  const measured = packages.filter((pkg) =>
+    pkg.unused.some((entry) => entry.impact),
   );
-  lines.push('');
-  lines.push('---');
-  lines.push('');
-  lines.push(buildFooter(data));
-  return lines.join('\n');
-}
-
-function buildUnusedTable(data) {
-  const unused = data.unusedDependencies || [];
-  const perPkg = data.impact?.perPackage || {};
-
-  const lines = [];
-  lines.push(`## 📦 Unused Dependencies (${unused.length} found)`);
-  lines.push('');
-  lines.push('| Package | Disk Space | Install Time |');
-  lines.push('|---------|-----------|-------------|');
-
-  let totalDisk = 0;
-  let totalTime = 0;
-
-  for (const dep of unused) {
-    const info = perPkg[dep] || {};
-    const disk = info.diskSpace ?? 0;
-    const time = info.installTime ?? 0;
-    totalDisk += disk;
-    totalTime += time;
-    lines.push(`| ${dep} | ${formatBytes(disk)} | ${formatTime(time)} |`);
-  }
-
-  lines.push(
-    `| **Total** | **${formatBytes(totalDisk)}** | **${formatTime(totalTime)}** |`,
+  const rows = impactRows(
+    measured.flatMap((pkg) => pkg.unused),
+    { installs: measured.length === 1 },
   );
+  if (rows.length === 0) return '';
 
-  return lines.join('\n');
+  return [
+    '## Impact per month',
+    '',
+    'Estimated from npm download counts, for the unused dependencies that consumers install:',
+    '',
+    '| Metric | Per month |',
+    '| --- | --- |',
+    ...rows.map(([label, value]) => `| ${label} | ${value} |`),
+    '',
+    DEV_NOTE,
+  ].join('\n');
 }
 
-function buildProtectedSection(data) {
-  const protected_ = data.protectedDependencies || [];
-  if (protected_.length === 0) return '';
+function buildProtected(packages) {
+  const names = [...new Set(packages.flatMap((pkg) => pkg.protected))];
+  if (names.length === 0) return '';
 
-  const lines = [];
-  lines.push(`### 🛡️ Protected Dependencies (${protected_.length} found)`);
-  lines.push('These are kept because they are critical build/runtime tools:');
-  for (const dep of protected_) {
-    lines.push(`- \`${dep}\``);
-  }
-  return lines.join('\n');
-}
-
-function buildEnvironmentalImpact(data) {
-  const env = data.impact?.environmentalImpact;
-  if (!env) return '';
-
-  const lines = [];
-  lines.push('## 🌱 Environmental Impact');
-  lines.push('');
-  lines.push('Removing these unused dependencies would save:');
-  lines.push('');
-  lines.push('| Metric | Value |');
-  lines.push('|--------|-------|');
-
-  if (env.carbonSavings != null) {
-    lines.push(`| 🌱 Carbon Savings | ${num(env.carbonSavings)} kg CO2e |`);
-  }
-  if (env.energySavings != null) {
-    lines.push(`| ⚡ Energy Savings | ${num(env.energySavings, 3)} kWh |`);
-  }
-  if (env.waterSavings != null) {
-    lines.push(`| 💧 Water Savings | ${num(env.waterSavings, 2)} L |`);
-  }
-  if (env.treesEquivalent != null) {
-    lines.push(
-      `| 🌳 Trees Equivalent | ${num(env.treesEquivalent)} trees planted |`,
-    );
-  }
-  if (env.carMilesEquivalent != null) {
-    lines.push(
-      `| 🚗 Car Miles Equivalent | ${num(env.carMilesEquivalent)} miles not driven |`,
-    );
-  }
-  if (env.efficiencyGain != null) {
-    lines.push(`| 🚀 Efficiency Gain | ${num(env.efficiencyGain, 1)}% |`);
-  }
-  if (env.buildTimeReduction != null) {
-    lines.push(
-      `| ⏱️ Build Time Reduction | ${formatTime(env.buildTimeReduction)} per build |`,
-    );
-  }
-  if (env.developerProductivityGain != null) {
-    lines.push(
-      `| 👩‍💻 Developer Productivity | ${num(env.developerProductivityGain, 2)} hours saved/year |`,
-    );
-  }
-
-  return lines.join('\n');
-}
-
-function buildFinancialImpact(data) {
-  const env = data.impact?.environmentalImpact;
-  if (!env) return '';
-
-  const hasFinancial =
-    env.carbonOffsetValue != null ||
-    env.waterTreatmentValue != null ||
-    env.totalFinancialValue != null;
-  if (!hasFinancial) return '';
-
-  const lines = [];
-  lines.push('### 💰 Financial Impact');
-  lines.push('| Metric | Value |');
-  lines.push('|--------|-------|');
-
-  if (env.carbonOffsetValue != null) {
-    lines.push(`| Carbon Offset Value | ${dollar(env.carbonOffsetValue)} |`);
-  }
-  if (env.waterTreatmentValue != null) {
-    lines.push(
-      `| Water Treatment Value | ${dollar(env.waterTreatmentValue)} |`,
-    );
-  }
-  if (env.totalFinancialValue != null) {
-    lines.push(
-      `| **Total Savings** | **${dollar(env.totalFinancialValue)}** |`,
-    );
-  }
-
-  return lines.join('\n');
-}
-
-function buildPerPackageBreakdown(data) {
-  const unused = data.unusedDependencies || [];
-  const perPkg = data.impact?.perPackage || {};
-
-  if (unused.length === 0) return '';
-
-  const lines = [];
-  lines.push('## 📊 Per-Package Breakdown');
-  lines.push('');
-  lines.push('<details>');
-  lines.push('<summary>Click to expand per-package details</summary>');
-  lines.push('');
-
-  for (const dep of unused) {
-    const info = perPkg[dep];
-    if (!info) continue;
-
-    lines.push(`### ${dep}`);
-    if (info.diskSpace != null) {
-      lines.push(`- Disk Space: ${formatBytes(info.diskSpace)}`);
-    }
-    if (info.installTime != null) {
-      lines.push(`- Install Time: ${formatTime(info.installTime)}`);
-    }
-
-    const envImpact = info.environmentalImpact;
-    if (envImpact) {
-      if (envImpact.carbonSavings != null) {
-        lines.push(`- Carbon Savings: ${num(envImpact.carbonSavings)} kg CO2e`);
-      }
-      if (envImpact.energySavings != null) {
-        lines.push(`- Energy Savings: ${num(envImpact.energySavings)} kWh`);
-      }
-      if (envImpact.waterSavings != null) {
-        lines.push(`- Water Savings: ${num(envImpact.waterSavings)} L`);
-      }
-      if (envImpact.efficiencyGain != null) {
-        lines.push(
-          `- Efficiency Gain: ${num(envImpact.efficiencyGain, 1)}%`,
-        );
-      }
-    }
-    lines.push('');
-  }
-
-  lines.push('</details>');
-
-  return lines.join('\n');
+  const shown = names.slice(0, PROTECTED_LIMIT).map((name) => code(name));
+  const rest = names.length - shown.length;
+  return [
+    `### Protected Dependencies (${names.length})`,
+    '',
+    `Kept because they are critical build or runtime tools: ${shown.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}.`,
+  ].join('\n');
 }
 
 function buildFooter(data) {
-  const version = data.version || 'latest';
-  return `> Generated by [DepSweep](https://github.com/chiefmikey/depsweep) v${version} — Automated dependency cleanup with environmental impact reporting`;
+  const version = /^[\w.+-]{1,40}$/.test(data.version)
+    ? data.version
+    : 'latest';
+  return `---\n\n> Generated by [DepSweep](https://github.com/chiefmikey/depsweep) v${version} — Automated dependency cleanup with environmental impact reporting`;
+}
+
+function sectionHeading(pkg, index) {
+  const name = pkg.name ? code(pkg.name) : '';
+  let place = '';
+  if (index === 0) place = '(root)';
+  else if (pkg.path) place = `in ${code(pkg.path, 300)}`;
+  return `### ${[name, place].filter(Boolean).join(' ')} — ${pkg.unused.length} unused`;
+}
+
+function packageSection(pkg, index, budget) {
+  const heading = sectionHeading(pkg, index);
+  const rows = impactRows(pkg.unused);
+  const impact =
+    rows.length > 0
+      ? `Per month: ${rows.map(([label, value]) => `${label.toLowerCase()} ${value}`).join('; ')}`
+      : '';
+  const table = dependencyTable(
+    pkg.unused,
+    budget - heading.length - impact.length - 4,
+  );
+  return [heading, table, impact].filter(Boolean).join('\n\n');
+}
+
+/** Package sections up to `budget` characters; whole sections are cut. */
+function buildPackageSections(packages, budget) {
+  const withUnused = packages
+    .map((pkg, index) => ({ pkg, index }))
+    .filter(({ pkg }) => pkg.unused.length > 0);
+  const sections = [];
+  let remaining = budget - 200; // room for the "left out" line
+
+  for (const { pkg, index } of withUnused) {
+    let section = packageSection(pkg, index, Number.POSITIVE_INFINITY);
+    if (section.length + 2 > remaining) {
+      // Only the first section is ever cut inside, so the report is not empty.
+      if (sections.length > 0) break;
+      section = packageSection(pkg, index, remaining - 2);
+    }
+    sections.push(section);
+    remaining -= section.length + 2;
+  }
+
+  const omitted = withUnused.length - sections.length;
+  if (omitted > 0) {
+    sections.push(
+      `**${omitted} more ${plural(omitted, 'package')} with unused dependencies left out** to fit GitHub's comment limit. The JSON report has the full list.`,
+    );
+  }
+
+  return sections.join('\n\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -271,63 +172,49 @@ function buildFooter(data) {
 // ---------------------------------------------------------------------------
 
 function generateReport(data) {
-  if (!data || typeof data !== 'object') {
-    return '# 🧹 DepSweep Scan Report\n\n> No scan data provided.\n';
+  if (!data || typeof data !== 'object') return NO_DATA;
+
+  const packages = readPackages(data);
+  const multi = packages.length > 1;
+  const header = buildHeader(data, packages);
+  const unusedCount = packages.reduce((sum, pkg) => sum + pkg.unused.length, 0);
+  const tail = [buildProtected(packages), buildFooter(data)].filter(Boolean);
+
+  if (unusedCount === 0) {
+    const total = totalDependencies(packages);
+    const scope = multi ? ` in ${packages.length} packages` : '';
+    const clean = [
+      '## No unused dependencies found',
+      '',
+      total === undefined
+        ? 'Your project is clean.'
+        : `Your project is clean. Nothing unused among ${total} ${plural(total, 'dependency', 'dependencies')}${scope}.`,
+    ].join('\n');
+    return [header, clean, ...tail].join('\n\n');
   }
 
-  const unused = data.unusedDependencies || [];
+  const after = [buildImpact(packages), ...tail].filter(Boolean);
+  const title = `## Unused Dependencies (${unusedCount} found)`;
+  const budget = MAX_OUTPUT - [header, title, ...after].join('\n\n').length - 2;
+  const body = multi
+    ? buildPackageSections(packages, budget)
+    : dependencyTable(packages[0].unused, budget);
 
-  if (unused.length === 0) {
-    return buildCleanReport(data);
-  }
-
-  const sections = [
-    buildHeader(data),
-    '---',
-    buildUnusedTable(data),
-    buildProtectedSection(data),
-    '---',
-    buildEnvironmentalImpact(data),
-    buildFinancialImpact(data),
-    '---',
-    buildPerPackageBreakdown(data),
-    '---',
-    buildFooter(data),
-  ];
-
-  // Filter out empty sections and join with double newlines
-  return sections
-    .filter((s) => s.length > 0)
-    .join('\n\n')
-    .replace(/\n{3,}/g, '\n\n');
-}
-
-async function readInput() {
-  const filePath = process.argv[2];
-
-  if (filePath) {
-    try {
-      return readFileSync(filePath, 'utf-8');
-    } catch (err) {
-      console.error(`Error reading file "${filePath}": ${err.message}`);
-      process.exit(1);
-    }
-  }
-
-  // Read from stdin
-  const chunks = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString('utf-8');
+  return [header, title, body, ...after].join('\n\n');
 }
 
 async function main() {
-  const raw = await readInput();
+  let raw;
+  try {
+    raw = await readInput();
+  } catch (err) {
+    console.error(`Error reading input: ${err.message}`);
+    process.exit(1);
+  }
 
-  if (!raw || raw.trim().length === 0) {
-    console.log('# 🧹 DepSweep Scan Report\n\n> No scan data provided.\n');
-    process.exit(0);
+  if (!raw.trim()) {
+    console.log(NO_DATA);
+    return;
   }
 
   let data;

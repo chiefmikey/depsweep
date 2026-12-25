@@ -3,204 +3,118 @@
 /**
  * generate-pr-body.js
  *
- * Reads a DepSweep ScanResult JSON (from stdin or a file path argument)
- * and outputs a PR body in Markdown suitable for submitting as a pull request.
+ * Reads DepSweep scan JSON (from stdin or a file path argument) and outputs a
+ * pull request body in markdown.
+ *
+ * The pull request changes the root package only, so workspace members are not
+ * listed. When INPUT_DEPS is set (the comma-separated list the Submit PR
+ * workflow removes), the body describes exactly those names.
  *
  * Usage:
  *   node scripts/generate-pr-body.js results.json
  *   cat results.json | node scripts/generate-pr-body.js
  */
 
-import { readFileSync } from "node:fs";
+import {
+  DEV_NOTE,
+  MAX_OUTPUT,
+  code,
+  dependencyTable,
+  impactRows,
+  readInput,
+  readPackages,
+} from './report-data.js';
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const plural = (n) => (n === 1 ? 'dependency' : 'dependencies');
 
-function formatBytes(bytes) {
-  if (bytes == null || isNaN(bytes)) return "—";
-  if (bytes === 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
-  const value = bytes / 1024 ** i;
-  return `${value.toFixed(1)} ${units[i]}`;
-}
-
-function formatSeconds(seconds) {
-  if (seconds == null || isNaN(seconds)) return "—";
-  return `${Number(seconds).toFixed(2)}s`;
-}
-
-function formatMetric(value, unit) {
-  if (value == null || isNaN(value)) return "—";
-  return `${Number(value).toFixed(3)} ${unit}`;
-}
-
-function plural(n, singular, pluralForm) {
-  return n === 1 ? singular : (pluralForm ?? `${singular}s`);
-}
-
-function detectTestCommand(packageManager) {
-  switch (packageManager) {
-    case "yarn":
-      return "yarn test";
-    case "pnpm":
-      return "pnpm test";
-    default:
-      return "npm test";
-  }
-}
-
-function detectInstallCommand(packageManager) {
-  switch (packageManager) {
-    case "yarn":
-      return "yarn add";
-    case "pnpm":
-      return "pnpm add";
-    default:
-      return "npm install";
-  }
-}
+const INSTALL_COMMANDS = { yarn: 'yarn add', pnpm: 'pnpm add' };
+const TEST_COMMANDS = { yarn: 'yarn test', pnpm: 'pnpm test' };
 
 // ---------------------------------------------------------------------------
 // Markdown generation
 // ---------------------------------------------------------------------------
 
-function generatePrBody(result) {
-  const unused = result.unusedDependencies ?? [];
-  const impact = result.impact ?? {};
-  const perPackage = impact.perPackage ?? {};
-  const env = impact.environmentalImpact ?? {};
-  const version = result.version ?? "unknown";
-  const packageManager = result.packageManager ?? "npm";
-  const count = unused.length;
+function generatePrBody(result, requested) {
+  const [root, ...members] = readPackages(result);
+  const unused = new Map(root.unused.map((entry) => [entry.name, entry]));
+  const names = requested.length > 0 ? requested : [...unused.keys()];
+  const removed = names.map((name) => unused.get(name)).filter(Boolean);
+  const unconfirmed = names.filter((name) => !unused.has(name));
+  const count = names.length;
+  const label =
+    unconfirmed.length === 0 ? `unused ${plural(count)}` : plural(count);
 
-  const lines = [];
+  const head = [
+    `## Remove ${label}`,
+    `This PR removes **${count} ${label}** from the root \`package.json\`, with the help of [DepSweep](https://github.com/chiefmikey/depsweep), an automated dependency cleanup tool with environmental impact reporting.`,
+  ];
+  const tail = [];
 
-  // ── Header ──────────────────────────────────────────────────────────────
-  lines.push(
-    `## Remove unused ${plural(count, "dependency", "dependencies")}`,
-    "",
-    `This PR removes **${count} unused ${plural(count, "dependency", "dependencies")}** detected by [DepSweep](https://github.com/chiefmikey/depsweep), an automated dependency cleanup tool with environmental impact reporting.`,
-    "",
-  );
-
-  // ── Package table ───────────────────────────────────────────────────────
-  if (count > 0) {
-    lines.push("### What's being removed", "");
-    lines.push("| Package | Disk Space | Install Time |");
-    lines.push("|---------|-----------|-------------|");
-
-    for (const dep of unused) {
-      const pkg = perPackage[dep] ?? {};
-      const disk = pkg.diskSpace != null ? formatBytes(pkg.diskSpace) : "—";
-      const time =
-        pkg.installTime != null ? formatSeconds(pkg.installTime) : "—";
-      lines.push(`| \`${dep}\` | ${disk} | ${time} |`);
-    }
-
-    // Totals row
-    const totalDisk =
-      impact.totalDiskSpace != null
-        ? formatBytes(impact.totalDiskSpace)
-        : "—";
-    const totalTime =
-      impact.totalInstallTime != null
-        ? formatSeconds(impact.totalInstallTime)
-        : "—";
-    lines.push(`| **Total** | **${totalDisk}** | **${totalTime}** |`);
-
-    lines.push(
-      "",
-      "These dependencies were scanned against all source files, configuration files, and build scripts in the project. None of them are imported, required, or referenced anywhere in the codebase.",
-      "",
+  if (removed.length > 0) {
+    tail.push(
+      'DepSweep found no import, require, or other reference to the dependencies in this table in the files it scanned.',
     );
   }
 
-  // ── Environmental impact ────────────────────────────────────────────────
-  const hasEnv =
-    env.carbonSavings != null ||
-    env.energySavings != null ||
-    env.waterSavings != null;
-
-  if (hasEnv) {
-    lines.push("### Environmental Impact", "");
-    lines.push(
-      "By removing these unused dependencies, every install of this package saves:",
-      "",
-    );
-    lines.push("| Metric | Savings |");
-    lines.push("|--------|---------|");
-
-    if (env.carbonSavings != null) {
-      lines.push(
-        `| Carbon | ${formatMetric(env.carbonSavings, "kg CO2e")} |`,
-      );
-    }
-    if (env.energySavings != null) {
-      lines.push(`| Energy | ${formatMetric(env.energySavings, "kWh")} |`);
-    }
-    if (env.waterSavings != null) {
-      lines.push(`| Water | ${formatMetric(env.waterSavings, "L")} |`);
-    }
-
-    lines.push(
-      "",
-      "With your project's download volume, this adds up over time.",
-      "",
+  if (unconfirmed.length > 0) {
+    const shown = unconfirmed.slice(0, 50).map((name) => code(name));
+    const rest = unconfirmed.length - shown.length;
+    tail.push(
+      `**Please check:** removal was also requested for ${shown.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}, which this scan did not report as unused in the root package.`,
     );
   }
 
-  // ── Verification ────────────────────────────────────────────────────────
-  const testCmd = detectTestCommand(packageManager);
-  const installCmd = detectInstallCommand(packageManager);
+  const rows = impactRows(removed);
+  if (rows.length > 0) {
+    tail.push(
+      [
+        '### Environmental Impact',
+        '',
+        "Estimated from this package's npm download count, per month:",
+        '',
+        '| Metric | Per month |',
+        '| --- | --- |',
+        ...rows.map(([metric, value]) => `| ${metric} | ${value} |`),
+        '',
+        DEV_NOTE,
+      ].join('\n'),
+    );
+  }
 
-  lines.push("### How to verify", "");
-  lines.push(
-    "After merging, run your test suite to confirm everything still works:",
-    "",
-  );
-  lines.push("```");
-  lines.push(testCmd);
-  lines.push("```");
-  lines.push("");
-  lines.push(
-    "If any dependency was incorrectly flagged, you can re-add it with:",
-    "",
-  );
-  lines.push("```");
-  lines.push(`${installCmd} <package-name>`);
-  lines.push("```");
+  const others = members.filter((pkg) => pkg.unused.length > 0).length;
+  if (others > 0) {
+    tail.push(
+      `The scan also found unused dependencies in ${others} workspace ${others === 1 ? 'package' : 'packages'}. This PR does not change ${others === 1 ? 'it' : 'them'}.`,
+    );
+  }
 
-  // ── Footer ──────────────────────────────────────────────────────────────
-  lines.push("");
-  lines.push("---");
-  lines.push("");
-  lines.push(
-    `> Generated by [DepSweep](https://github.com/chiefmikey/depsweep) v${version} — Reducing software's environmental footprint, one dependency at a time.`,
+  const manager = result.packageManager;
+  const version = /^[\w.+-]{1,40}$/.test(result.version)
+    ? ` v${result.version}`
+    : '';
+  tail.push(
+    '### How to verify',
+    'Run your test suite on this branch to confirm everything still works:',
+    `\`\`\`\n${TEST_COMMANDS[manager] ?? 'npm test'}\n\`\`\``,
+    'If a dependency was incorrectly flagged, you can re-add it with (add `-D` for a devDependency):',
+    `\`\`\`\n${INSTALL_COMMANDS[manager] ?? 'npm install'} <package-name>\n\`\`\``,
+    '---',
+    `> Generated by [DepSweep](https://github.com/chiefmikey/depsweep)${version} — Reducing software's environmental footprint, one dependency at a time.`,
   );
 
-  return lines.join("\n");
+  if (removed.length > 0) {
+    const title = "### What's being removed";
+    const budget =
+      MAX_OUTPUT - [...head, title, ...tail].join('\n\n').length - 4;
+    head.push(title, dependencyTable(removed, budget));
+  }
+
+  return [...head, ...tail].join('\n\n');
 }
 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
-
-async function readInput() {
-  const filePath = process.argv[2];
-
-  if (filePath) {
-    return readFileSync(filePath, "utf-8");
-  }
-
-  // Read from stdin
-  const chunks = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf-8");
-}
 
 async function main() {
   let raw;
@@ -211,9 +125,9 @@ async function main() {
     process.exit(1);
   }
 
-  if (!raw || !raw.trim()) {
+  if (!raw.trim()) {
     console.error(
-      "No input provided. Pass a JSON file path as an argument or pipe JSON to stdin.",
+      'No input provided. Pass a JSON file path as an argument or pipe JSON to stdin.',
     );
     process.exit(1);
   }
@@ -226,8 +140,12 @@ async function main() {
     process.exit(1);
   }
 
-  const markdown = generatePrBody(result);
-  process.stdout.write(markdown + "\n");
+  const requested = (process.env.INPUT_DEPS ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean);
+
+  process.stdout.write(`${generatePrBody(result, [...new Set(requested)])}\n`);
 }
 
 main();

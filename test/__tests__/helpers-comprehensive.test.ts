@@ -940,6 +940,19 @@ describe('detectPackageManager', () => {
     expect(result).toBe('pnpm');
   });
 
+  it.each(['bun.lock', 'bun.lockb'])(
+    "returns 'bun' when only %s is accessible",
+    async (lockFile) => {
+      (fs.access as jest.Mock).mockImplementation((filePath: string) =>
+        filePath.endsWith(lockFile)
+          ? Promise.resolve()
+          : Promise.reject(new Error('not found')),
+      );
+
+      expect(await detectPackageManager('/project')).toBe('bun');
+    },
+  );
+
   it("returns 'npm' when neither yarn.lock nor pnpm-lock.yaml is accessible", async () => {
     (fs.access as jest.Mock).mockRejectedValue(new Error('not found'));
 

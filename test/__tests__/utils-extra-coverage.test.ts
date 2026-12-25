@@ -1,8 +1,8 @@
 /**
  * Extra coverage tests for src/utils.ts
  * Targets: @types/ branch, config-field scanning, bin-name source scanning,
- * PLUGIN_CONVENTIONS, peer deps, subdeps, getTSConfig, getWorkspaceInfo,
- * findClosestPackageJson monorepo paths, getDependencies edge cases,
+ * PLUGIN_CONVENTIONS, peer deps, subdeps, getTSConfig,
+ * findClosestPackageJson, getDependencies edge cases,
  * getPackageContext, processFilesInParallel, findSubDependencies.
  */
 
@@ -39,7 +39,6 @@ jest.mock('../../src/constants.js', () => ({
   },
   MESSAGES: {
     noPackageJson: 'No package.json found',
-    monorepoDetected: '\nMonorepo detected, using root package.json',
   },
 }));
 
@@ -97,7 +96,6 @@ import { findUp } from 'find-up';
 import {
   getDependencyInfo,
   getTSConfig,
-  getWorkspaceInfo,
   findClosestPackageJson,
   getDependencies,
   getPackageContext,
@@ -198,59 +196,12 @@ describe('utils-extra-coverage', () => {
   });
 
   // ----------------------------------------------------------
-  // getWorkspaceInfo
-  // ----------------------------------------------------------
-
-  describe('getWorkspaceInfo', () => {
-    it('returns undefined when package.json has no workspaces field', async () => {
-      mockReadFile.mockResolvedValueOnce(JSON.stringify({ name: 'root' }));
-
-      const result = await getWorkspaceInfo('/proj/package.json');
-
-      expect(result).toBeUndefined();
-    });
-
-    it('handles workspaces as a plain array', async () => {
-      const pkg = { workspaces: ['packages/*', 'apps/*'] };
-      mockReadFile.mockResolvedValueOnce(JSON.stringify(pkg));
-      mockGlobby.mockResolvedValueOnce(['/proj/packages/a', '/proj/apps/b']);
-
-      const result = await getWorkspaceInfo('/proj/package.json');
-
-      expect(result).toBeDefined();
-      expect(result!.root).toBe('/proj/package.json');
-      expect(result!.packages).toEqual(['/proj/packages/a', '/proj/apps/b']);
-    });
-
-    it('handles workspaces as an object with packages array', async () => {
-      const pkg = { workspaces: { packages: ['packages/*'] } };
-      mockReadFile.mockResolvedValueOnce(JSON.stringify(pkg));
-      mockGlobby.mockResolvedValueOnce(['/proj/packages/lib']);
-
-      const result = await getWorkspaceInfo('/proj/package.json');
-
-      expect(result).toBeDefined();
-      expect(result!.packages).toEqual(['/proj/packages/lib']);
-    });
-
-    it('returns undefined when readFile throws', async () => {
-      mockReadFile.mockRejectedValueOnce(new Error('ENOENT'));
-
-      const result = await getWorkspaceInfo('/proj/package.json');
-
-      expect(result).toBeUndefined();
-    });
-  });
-
-  // ----------------------------------------------------------
   // findClosestPackageJson
   // ----------------------------------------------------------
 
   describe('findClosestPackageJson', () => {
-    it('returns found package.json when there is no parent package.json', async () => {
+    it('returns the nearest package.json', async () => {
       mockFindUp.mockResolvedValueOnce('/proj/package.json');
-      // All subsequent readFile calls for parent dirs fail (no monorepo)
-      mockReadFile.mockRejectedValue(new Error('ENOENT'));
 
       const result = await findClosestPackageJson('/proj/src');
 
@@ -271,29 +222,6 @@ describe('utils-extra-coverage', () => {
 
       expect(exitSpy).toHaveBeenCalledWith(1);
       exitSpy.mockRestore();
-    });
-
-    it('returns monorepo root when parent package.json has workspaces', async () => {
-      // findUp returns a deeply nested package.json
-      mockFindUp.mockResolvedValueOnce('/monorepo/packages/app/package.json');
-
-      // The loop walks up from /monorepo/packages/app:
-      // Iteration 1: parentDir=/monorepo/packages, checks /monorepo/packages/package.json
-      //   - try block reads it → ENOENT
-      //   - getWorkspaceInfo reads it → ENOENT (returns undefined)
-      // Iteration 2: parentDir=/monorepo, checks /monorepo/package.json
-      //   - try block reads it → returns JSON with workspaces → returns potentialRootPackageJson
-      mockReadFile
-        .mockRejectedValueOnce(new Error('ENOENT')) // /monorepo/packages/package.json (try block)
-        .mockRejectedValueOnce(new Error('ENOENT')) // /monorepo/packages/package.json (getWorkspaceInfo)
-        .mockResolvedValueOnce(
-          // /monorepo/package.json (try block)
-          JSON.stringify({ name: 'root', workspaces: ['packages/*'] }),
-        );
-
-      const result = await findClosestPackageJson('/monorepo/packages/app/src');
-
-      expect(result).toBe('/monorepo/package.json');
     });
   });
 

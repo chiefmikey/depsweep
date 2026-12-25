@@ -192,6 +192,48 @@ describe('tools configured without being named', () => {
     ).resolves.toContain('@vitest/coverage-v8');
   });
 
+  it('treats coverage-v8 as used when only the CI workflow asks for coverage', async () => {
+    await expect(
+      findUnused(['vitest', '@vitest/coverage-v8'], {
+        '.github/workflows/ci.yml': 'steps:\n  - run: npm test -- --coverage\n',
+        'vitest.config.ts': 'export default { test: {} };\n',
+      }),
+    ).resolves.not.toContain('@vitest/coverage-v8');
+  });
+
+  it.each([
+    ['icons.ts', "import Logo from '~icons/logos/vue';\n"],
+    ['icons.ts', "import Logo from 'virtual:icons/logos/vue';\n"],
+    ['page.html', '<i class="mr-2 i-logos-vue"></i>\n'],
+    ['Page.vue', '<template><Icon icon="logos:vue" /></template>\n'],
+  ])('finds an icon set by the icons named in %s', async (file, content) => {
+    await expect(
+      findUnused(['@iconify-json/logos', '@iconify-json/logo'], {
+        [file]: content,
+      }),
+    ).resolves.toEqual(['@iconify-json/logo']);
+  });
+
+  it('finds an import with a bundler query', async () => {
+    await expect(
+      findUnused(['plain-css', 'plain'], {
+        'main.js': "import css from 'plain-css?inline';\n",
+      }),
+    ).resolves.toEqual(['plain']);
+  });
+
+  it('counts a target of the package.json imports map', async () => {
+    await expect(
+      findUnused(
+        ['mapped-lib', 'other-lib'],
+        {},
+        {
+          imports: { '#dep': { default: './dep.js', node: 'mapped-lib' } },
+        },
+      ),
+    ).resolves.toEqual(['other-lib']);
+  });
+
   it('recognizes a tool by its own config file', async () => {
     await expect(
       findUnused(['all-contributors-cli', '@changesets/cli', 'nps'], {

@@ -119,7 +119,7 @@ jobs:
         if: steps.validate.outputs.valid == 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24' # npm 11.9 or newer: older ones run a repository's scripts
 
       - name: Install depsweep
         if: steps.validate.outputs.valid == 'true'
@@ -170,16 +170,27 @@ jobs:
           # Add to job summary
           cat report.md >> $GITHUB_STEP_SUMMARY
 
-          # Check if there are unused deps for the PR workflow link
-          UNUSED_COUNT=$(node -e "const r=JSON.parse(require('fs').readFileSync('report.json','utf8')); console.log(r.unusedDependencies.length)")
-          if [ "$UNUSED_COUNT" -gt "0" ]; then
-            DEPS=$(node -e "const r=JSON.parse(require('fs').readFileSync('report.json','utf8')); console.log(r.unusedDependencies.join(','))")
+          # The Submit PR workflow changes the root package only, so list just
+          # its unused dependencies. Names come from an untrusted repository:
+          # only valid npm package names go into the comment.
+          DEPS=$(node -e '
+            const report = JSON.parse(require("fs").readFileSync("report.json", "utf8"));
+            const valid = /^(@[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9_]|[A-Za-z0-9])[A-Za-z0-9._-]*$/;
+            const names = report.unusedDependencies
+              .map((dep) => (typeof dep === "string" ? dep : dep && dep.name))
+              .filter((name) => typeof name === "string" && name.length <= 214 && valid.test(name));
+            let list = names.join(",");
+            // Stay under the GitHub comment size limit, cutting whole names
+            if (list.length > 60000) list = list.slice(0, list.lastIndexOf(",", 60000));
+            console.log(list);
+          ')
 
+          if [ -n "$DEPS" ]; then
             gh issue comment "$ISSUE_NUMBER" \
               --repo "$REPO" \
               --body "---
 
-          **Want to submit a PR to remove these dependencies?**
+          **Want to submit a PR to remove these dependencies from the root package?**
 
           A repository maintainer can trigger the [Submit PR workflow](https://github.com/$REPO/actions/workflows/submit-pr.yml) with:
           - **repo:** \`$TARGET_REPO\`

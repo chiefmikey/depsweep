@@ -193,7 +193,8 @@ export class OptimizedDependencyAnalyzer {
     // (sonarjs/no-nested-template-literals) and to keep Unicode-safe character classes.
     // \[ and \] are valid identity escapes in Unicode regex; \s is the whitespace class.
     const startBoundary = '(?:^|[\\s\'"`({\\[,])';
-    const endBoundary = '(?:$|[\\s\'"`)}\\],;/])';
+    // "?" starts a bundler query, as in "normalize.css?inline".
+    const endBoundary = '(?:$|[\\s\'"`)}\\],;/?])';
     const patterns = [
       // eslint-disable-next-line security/detect-non-literal-regexp -- pattern from controlled dependency analysis
       new RegExp(`${startBoundary}${escaped}${endBoundary}`, 'gmu'),

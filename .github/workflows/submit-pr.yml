@@ -58,7 +58,7 @@ jobs:
           IFS=',' read -ra DEP_LIST <<< "$DEPS"
           for dep in "${DEP_LIST[@]}"; do
             dep=$(echo "$dep" | xargs)
-            if [ -n "$dep" ] && ! echo "$dep" | grep -qE '^(@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]+$'; then
+            if [ -n "$dep" ] && ! echo "$dep" | grep -qE '^(@[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]|[a-zA-Z0-9._])[a-zA-Z0-9._-]*$'; then
               echo "::error::Invalid dependency name: $dep"
               exit 1
             fi
@@ -77,7 +77,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24' # npm 11.9 or newer: older ones run a repository's scripts
           cache: 'npm'
 
       - name: Build depsweep
@@ -141,11 +141,11 @@ jobs:
           elif [ -f "yarn.lock" ]; then
             echo "pm=yarn" >> $GITHUB_OUTPUT
             echo "install=yarn install --ignore-scripts" >> $GITHUB_OUTPUT
-            echo "uninstall=yarn remove --ignore-scripts" >> $GITHUB_OUTPUT
+            echo "uninstall=yarn remove -W --ignore-scripts" >> $GITHUB_OUTPUT
           else
             echo "pm=npm" >> $GITHUB_OUTPUT
-            echo "install=npm install --ignore-scripts" >> $GITHUB_OUTPUT
-            echo "uninstall=npm uninstall --ignore-scripts" >> $GITHUB_OUTPUT
+            echo "install=npm install --ignore-scripts --allow-git=none" >> $GITHUB_OUTPUT
+            echo "uninstall=npm uninstall --ignore-scripts --allow-git=none" >> $GITHUB_OUTPUT
           fi
 
       - name: Install dependencies
@@ -157,7 +157,6 @@ jobs:
       - name: Run depsweep scan for PR body
         working-directory: target-repo
         run: |
-          npm install --ignore-scripts 2>/dev/null || true
           node ../dist/index.js --json --measure-impact --dry-run --output ../pr-report.json 2>/dev/null || true
 
       - name: Generate PR body
@@ -199,7 +198,7 @@ jobs:
             dep=$(echo "$dep" | xargs)  # trim whitespace
             if [ -n "$dep" ]; then
               echo "Removing: $dep"
-              $UNINSTALL_CMD "$dep" || echo "Warning: Failed to remove $dep"
+              $UNINSTALL_CMD "$dep" || { echo "::error::Could not remove $dep"; exit 1; }
             fi
           done
 

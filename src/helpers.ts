@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- comprehensive AST-based dependency detection requires all helpers in one module */
 import { execSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -173,9 +174,60 @@ function isProse(name: string, extension: string): boolean {
     : PROSE_EXTENSIONS.has(extension);
 }
 
+// package.json fields that list or pin packages without using them
+const DECLARATION_FIELDS = new Set([
+  'bundleDependencies',
+  'bundledDependencies',
+  'dependencies',
+  'devDependencies',
+  'name',
+  'optionalDependencies',
+  'overrides',
+  'peerDependencies',
+  'peerDependenciesMeta',
+  'pnpm',
+  'resolutions',
+]);
+
+/** A package.json without its declarations, or null when it cannot be parsed. */
+function extractManifestText(content: string): string | null {
+  try {
+    const manifest: unknown = JSON.parse(content);
+    if (typeof manifest !== 'object' || manifest === null) {
+      return null;
+    }
+    return JSON.stringify(
+      Object.fromEntries(
+        Object.entries(manifest).filter(
+          ([field]) => !DECLARATION_FIELDS.has(field),
+        ),
+      ),
+      null,
+      2,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function cachedText(
+  filePath: string,
+  content: string,
+  extract: (text: string) => string | null,
+  cache: Map<string, string | null>,
+): string {
+  let text = cache.get(filePath);
+  if (text === undefined) {
+    text = extract(content);
+    cache.set(filePath, text);
+  }
+  return text ?? content;
+}
+
 /**
  * What to search for package names in a file: code strings for JavaScript and
- * TypeScript, imports and node_modules paths for prose, otherwise everything.
+ * TypeScript, imports and node_modules paths for prose, a nested package.json
+ * without its dependency lists, otherwise everything.
  */
 export function getSearchText(
   filePath: string,
@@ -184,6 +236,9 @@ export function getSearchText(
   codeTextCache: Map<string, string | null>,
 ): string {
   const name = filePath.split(/[/\\]/u).pop() ?? filePath;
+  if (name === FILE_PATTERNS.PACKAGE_JSON) {
+    return cachedText(filePath, content, extractManifestText, codeTextCache);
+  }
   if (
     looseConfigFiles &&
     (TASK_RUNNER_FILE.test(name) || isConfigFile(filePath))
@@ -202,12 +257,7 @@ export function getSearchText(
     return content;
   }
 
-  let codeText = codeTextCache.get(filePath);
-  if (codeText === undefined) {
-    codeText = extractCodeText(content);
-    codeTextCache.set(filePath, codeText);
-  }
-  return codeText ?? content;
+  return cachedText(filePath, content, extractCodeText, codeTextCache);
 }
 
 // Type definitions and patterns for dependency matching
@@ -677,20 +727,70 @@ export function safeExecSync(
 export async function detectPackageManager(
   projectDirectory: string,
 ): Promise<string> {
-  if (
-    await access(path.join(projectDirectory, FILE_PATTERNS.YARN_LOCK))
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    return PACKAGE_MANAGERS.YARN;
-  } else if (
-    await access(path.join(projectDirectory, FILE_PATTERNS.PNPM_LOCK))
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    return PACKAGE_MANAGERS.PNPM;
+  const lockFiles = [
+    [FILE_PATTERNS.YARN_LOCK, PACKAGE_MANAGERS.YARN],
+    [FILE_PATTERNS.PNPM_LOCK, PACKAGE_MANAGERS.PNPM],
+    [FILE_PATTERNS.BUN_LOCK, PACKAGE_MANAGERS.BUN],
+    [FILE_PATTERNS.BUN_LOCK_BINARY, PACKAGE_MANAGERS.BUN],
+  ] as const;
+  for (const [lockFile, packageManager] of lockFiles) {
+    try {
+      // eslint-disable-next-line no-await-in-loop -- the first lock file found wins
+      await access(path.join(projectDirectory, lockFile));
+      return packageManager;
+    } catch {
+      // try the next one
+    }
   }
   return PACKAGE_MANAGERS.NPM;
+}
+
+// yarn 2+ rejects the -W flag that yarn classic requires at a workspace root
+export function isYarnBerry(
+  rootDirectory: string,
+  rootManifest: Record<string, unknown>,
+): boolean {
+  const declared = rootManifest.packageManager;
+  return (
+    existsSync(path.join(rootDirectory, '.yarnrc.yml')) ||
+    (typeof declared === 'string' && /^yarn@(?:[2-9]|\d{2,})/u.test(declared))
+  );
+}
+
+/** A name that is safe to hand to a package manager: never a flag or a path. */
+export function isRemovableName(name: string): boolean {
+  return FILE_PATTERNS.PACKAGE_NAME_REGEX.test(name) && !/^[-./]/u.test(name);
+}
+
+/** The command that removes the valid names, or undefined when there is none. */
+export function buildRemovalCommand(options: {
+  readonly dependencies: readonly string[];
+  readonly packageManager: string;
+  readonly atWorkspaceRoot?: boolean;
+  readonly yarnBerry?: boolean;
+}): string[] | undefined {
+  const { atWorkspaceRoot, dependencies, packageManager, yarnBerry } = options;
+  const names = dependencies.filter((name) => isRemovableName(name));
+  if (names.length === 0) {
+    return undefined;
+  }
+  switch (packageManager) {
+    case PACKAGE_MANAGERS.NPM: {
+      return [packageManager, 'uninstall', ...names];
+    }
+    case PACKAGE_MANAGERS.BUN:
+    case PACKAGE_MANAGERS.PNPM: {
+      return [packageManager, 'remove', ...names];
+    }
+    case PACKAGE_MANAGERS.YARN: {
+      const rootFlag =
+        atWorkspaceRoot === true && yarnBerry !== true ? ['-W'] : [];
+      return [packageManager, 'remove', ...rootFlag, ...names];
+    }
+    default: {
+      return undefined;
+    }
+  }
 }
 
 // Rate limiting for npm API calls

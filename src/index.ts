@@ -262,11 +262,11 @@ async function getDepsweepVersion(): Promise<string> {
 }
 
 // Clone a GitHub repo and install dependencies for isolated scanning
-function cloneAndInstall(
+async function cloneAndInstall(
   target: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- console override
   log: (...parameters: any[]) => void,
-): string {
+): Promise<string> {
   const temporaryDirectory = path.join(
     os.tmpdir(),
     `depsweep-${target.replace('/', '-')}-${Date.now()}`,
@@ -296,7 +296,7 @@ function cloneAndInstall(
   }
 
   log(chalk.blue('Installing dependencies...'));
-  installUntrustedProject(temporaryDirectory);
+  await installUntrustedProject(temporaryDirectory);
 
   return temporaryDirectory;
 }
@@ -410,7 +410,7 @@ async function main(): Promise<void> {
 
     if (isRemote) {
       // Isolated mode: clone, install, scan
-      isolatedCloneDirectory = cloneAndInstall(target, console.log);
+      isolatedCloneDirectory = await cloneAndInstall(target, console.log);
       packageJsonPath = path.join(isolatedCloneDirectory, 'package.json');
       projectDirectory = isolatedCloneDirectory;
       options.dryRun = true; // Always dry-run for remote repos

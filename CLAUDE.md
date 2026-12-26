@@ -40,6 +40,11 @@ npm run dev            # tsc --watch
 npm run dev:run        # build + run
 ```
 
+## Merge and Release
+
+- Main requires the `test` and `quality` checks plus one approval; after both are green, the owner merges with `gh pr merge <n> --squash --admin`
+- Release: `gh workflow run publish.yml -f version_type=patch|minor|major -f dry_run=false` on main. npm and the git tag hold the version; `package.json` stays 1.0.0
+
 ## Usage Modes
 
 - **Local scan:** `depsweep` (scans current project)

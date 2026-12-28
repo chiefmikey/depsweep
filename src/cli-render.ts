@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import chalk from 'chalk';
 import CliTable from 'cli-table3';
-import ora, { type Ora } from 'ora';
+import ora from 'ora';
 
 import { MESSAGES } from './constants.js';
 import {
@@ -274,7 +274,7 @@ export async function handleMeasureImpact(options: {
 }): Promise<void> {
   const { packageJson, packageJsonPath, unusedDependencies, verbose } = options;
 
-  const measureSpinner: Ora = ora({
+  const measureSpinner = ora({
     spinner: 'dots',
     text: MESSAGES.measuringImpact,
   }).start();

@@ -778,10 +778,8 @@ async function checkJestEnvironmentProvider(
   );
 
   const rawPkgConfig: unknown = context.configs?.[FILE_PATTERNS.PACKAGE_JSON];
-  const jestConfig: unknown = isRecord(rawPkgConfig)
-    ? rawPkgConfig.jest
-    : undefined;
-  const testEnvValue: unknown = isRecord(jestConfig)
+  const jestConfig = isRecord(rawPkgConfig) ? rawPkgConfig.jest : undefined;
+  const testEnvValue = isRecord(jestConfig)
     ? jestConfig.testEnvironment
     : undefined;
   const packageTestEnvironment =

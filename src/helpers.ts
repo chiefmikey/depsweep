@@ -569,9 +569,7 @@ export async function isDependencyUsedInFile(
       for (const [base, patterns] of RAW_CONTENT_PATTERNS.entries()) {
         if (
           dependency.startsWith(base) &&
-          patterns.some((pattern: string) =>
-            picomatch.isMatch(dependency, pattern),
-          )
+          patterns.some((pattern) => picomatch.isMatch(dependency, pattern))
         ) {
           // eslint-disable-next-line security/detect-non-literal-regexp -- dependency is from our own package analysis, safe
           const searchPattern = new RegExp(
@@ -592,9 +590,7 @@ export async function isDependencyUsedInFile(
     for (const [base, patterns] of RAW_CONTENT_PATTERNS.entries()) {
       if (
         dependency.startsWith(base) &&
-        patterns.some((pattern: string) =>
-          picomatch.isMatch(dependency, pattern),
-        )
+        patterns.some((pattern) => picomatch.isMatch(dependency, pattern))
       ) {
         // eslint-disable-next-line security/detect-non-literal-regexp -- dependency is from our own package analysis, safe
         const searchPattern = new RegExp(

@@ -373,6 +373,25 @@ describe('used packages found in real projects', () => {
     ).resolves.toEqual([]);
   });
 
+  it.each([
+    ['nuxi typecheck', '', []],
+    ['npx nuxt@latest typecheck', '', []],
+    ['nuxt build', 'typeCheck: true', []],
+    ['nuxt build', "typeCheck: 'build'", []],
+    ['nuxt build', 'typeCheck: false', ['vue-tsc']],
+    ['nuxt build && npm run typecheck', '', ['vue-tsc']],
+  ])('checks vue-tsc for "%s" with "%s"', async (build, option, expected) => {
+    await expect(
+      findUnused(
+        ['vue-tsc'],
+        {
+          'nuxt.config.ts': `export default defineNuxtConfig({ typescript: { ${option} } });\n`,
+        },
+        { scripts: { build } },
+      ),
+    ).resolves.toEqual(expected);
+  });
+
   it('guesses -cli and @scope/cli commands as whole words', async () => {
     await expect(
       findUnused(
@@ -653,4 +672,102 @@ describe('ESLint short names', () => {
       findUnused(['eslint', dependency], { [file]: content }, scripts),
     ).resolves.not.toContain(dependency);
   });
+});
+
+describe('plugins a tool loads by itself', () => {
+  const karmaConfig = {
+    'karma.conf.js': "module.exports = (c) => c.set({ browsers: ['X'] });\n",
+  };
+  const gruntfile = {
+    'Gruntfile.js':
+      "module.exports = (grunt) => require('load-grunt-tasks')(grunt);\n",
+  };
+
+  it.each([
+    ['astro', 'sharp', 'sharp-cli', {}],
+    ['next', 'sharp', 'sharp-cli', {}],
+    ['size-limit', '@size-limit/file', '@size-limit-extra/file', {}],
+    ['size-limit', 'size-limit-node-esbuild', 'size-limiter-file', {}],
+    ['hexo', 'hexo-renderer-marked', 'hexo-theme-landscape', {}],
+    ['hexo', '@acme/hexo-generator-x', '@acme/hexo-theme-x', {}],
+    ['@vue/cli-service', '@vue/cli-plugin-babel', '@vue/cli-pluginbabel', {}],
+    ['@vue/cli-service', 'vue-cli-plugin-i18n', 'vue-cli-plugins-i18n', {}],
+    ['@vue/cli-service', '@acme/vue-cli-plugin-x', '@acme/cli-plugin-x', {}],
+    ['karma', 'karma-chrome-launcher', 'karma-cli', karmaConfig],
+    ['load-grunt-tasks', 'grunt-contrib-uglify', 'grunt-cli', gruntfile],
+    ['load-grunt-tasks', '@acme/grunt-thing', 'gruntish-thing', gruntfile],
+  ])(
+    '%s loads %s but not %s',
+    async (parent, plugin, nearMiss, files: Record<string, string>) => {
+      await expect(findUnused([parent, plugin], files)).resolves.not.toContain(
+        plugin,
+      );
+      await expect(findUnused([plugin], files)).resolves.toContain(plugin);
+      await expect(findUnused([parent, nearMiss], files)).resolves.toContain(
+        nearMiss,
+      );
+    },
+  );
+
+  it.each([
+    ['size-limit', '@size-limit/file', 'peerDependencies'],
+    ['hexo', 'hexo-server', 'peerDependencies'],
+  ])('%s does not read %s from %s', async (parent, plugin, field) => {
+    await expect(
+      findUnused([parent], {}, { [field]: { [plugin]: '1.0.0' } }),
+    ).resolves.toContain(plugin);
+  });
+
+  it.each([
+    ['a list of its own', { 'karma.conf.js': 'c.set({ plugins: [] });\n' }],
+    ['no config found', {}],
+  ])('keeps flagging a karma plugin with %s', async (_case, files) => {
+    await expect(
+      findUnused(
+        ['karma', 'karma-chrome-launcher'],
+        files as Record<string, string>,
+      ),
+    ).resolves.toContain('karma-chrome-launcher');
+  });
+
+  it.each([
+    ['is never called', 'module.exports = () => {};\n'],
+    [
+      'has its own pattern',
+      "require('load-grunt-tasks')(grunt, { pattern: 'x-*' });\n",
+    ],
+  ])(
+    'keeps flagging a grunt plugin when load-grunt-tasks %s',
+    async (_case, content) => {
+      await expect(
+        findUnused(['load-grunt-tasks', 'grunt-contrib-uglify'], {
+          'Gruntfile.js': content,
+        }),
+      ).resolves.toContain('grunt-contrib-uglify');
+    },
+  );
+
+  it.each([
+    ['root', 'member', []],
+    ['member', 'root', ['@size-limit/file']],
+  ])(
+    'with size-limit in the %s and the plugin in the %s',
+    (parentAt, _pluginAt, expected) => {
+      const inRoot = parentAt === 'root' ? 'size-limit' : '@size-limit/file';
+      const inMember = parentAt === 'root' ? '@size-limit/file' : 'size-limit';
+      const root = makeProject(
+        [inRoot],
+        {
+          'packages/a/package.json': JSON.stringify({
+            devDependencies: { [inMember]: '1.0.0' },
+            name: 'a',
+          }),
+        },
+        { workspaces: ['packages/*'] },
+      );
+      expect(
+        cliUnused(root).filter((name) => name === '@size-limit/file'),
+      ).toEqual(expected);
+    },
+  );
 });

@@ -156,6 +156,13 @@ describe('generate-report', () => {
     expect(output).toContain('among 10 dependencies.');
   });
 
+  it('says how to remove findings, and only when there are some', () => {
+    const found = report({ project: 'app', unusedDependencies: ['left-pad'] });
+    const clean = report({ project: 'app', unusedDependencies: [] });
+    expect(found).toContain('Run `npx depsweep` in a checkout');
+    expect(clean).not.toContain('npx depsweep');
+  });
+
   it('says a clean multi-package project is clean', () => {
     const output = report(
       root([], { workspaces: [member('a', []), member('b', [])] }),

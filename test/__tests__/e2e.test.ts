@@ -175,6 +175,8 @@ describe('DepSweep CLI End-to-End Tests', () => {
         execSync(`node ${cliPath}`, {
           cwd: tempDir,
           encoding: 'utf8',
+          // A preloaded module makes Node itself reject the file first.
+          env: { ...process.env, NODE_OPTIONS: '' },
         });
         fail('Should have thrown an error for malformed package.json');
       } catch (error: any) {

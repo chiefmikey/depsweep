@@ -62,6 +62,19 @@ interface PluginConvention {
   configPattern?: RegExp;
 }
 
+// A parent that loads plugins by name on its own, so declaring one uses it.
+interface PluginLoader {
+  parent: string;
+  /** The parent's own name pattern. */
+  pattern: RegExp;
+  /** Names the parent skips although the pattern matches them. */
+  exclude?: RegExp;
+  /** The package.json fields the parent reads. */
+  fields: readonly string[];
+  /** Whether the project leaves the parent to load by that pattern. */
+  isActive?: (sourceFiles: string[]) => Promise<boolean>;
+}
+
 // ---------------------------------------------------------------------------
 // Module-level constants (extracted from function bodies to reduce per-function
 // line counts and avoid repeated string literals)
@@ -841,6 +854,117 @@ async function findInConfigFiles(
   return undefined;
 }
 
+async function readFilesNamed(
+  sourceFiles: string[],
+  name: RegExp,
+): Promise<string[]> {
+  return Promise.all(
+    sourceFiles
+      .filter((file) => name.test(path.basename(file)))
+      .map((file) => OptimizedFileReader.getInstance().readFile(file)),
+  );
+}
+
+// A config that sets "plugins" replaces karma's default of ['karma-*'].
+async function karmaKeepsDefaultPlugins(
+  sourceFiles: string[],
+): Promise<boolean> {
+  const configs = await readFilesNamed(sourceFiles, /karma\.conf/u);
+  return (
+    configs.length > 0 &&
+    configs.every((content) => !/\bplugins\b/u.test(content))
+  );
+}
+
+// load-grunt-tasks does nothing until called, and its options change what it loads.
+async function gruntfileLoadsAllTasks(sourceFiles: string[]): Promise<boolean> {
+  const gruntfiles = await readFilesNamed(sourceFiles, /[Gg]runtfile/u);
+  return gruntfiles.some((content) =>
+    /load-grunt-tasks['"]\s*\)\s*\(\s*grunt\s*\)/u.test(content),
+  );
+}
+
+const PLUGIN_LOADERS: readonly PluginLoader[] = [
+  {
+    fields: ['dependencies', 'devDependencies', 'optionalDependencies'],
+    parent: 'size-limit',
+    pattern: /^(?:@size-limit\/|size-limit-)/u,
+  },
+  {
+    exclude: /^hexo-theme-|^@[^/]+\/hexo-theme-|^@types\//u,
+    fields: ['dependencies', 'devDependencies'],
+    parent: 'hexo',
+    pattern: /^hexo-|^@[^/]+\/hexo-/u,
+  },
+  {
+    fields: ['dependencies', 'devDependencies'],
+    parent: '@vue/cli-service',
+    pattern: /^(?:@vue\/|vue-|@[\w-]+(?:\.)?[\w-]+\/vue-)cli-plugin-/u,
+  },
+  {
+    exclude: /^karma-cli$/u,
+    fields: DEPENDENCY_FIELDS,
+    isActive: karmaKeepsDefaultPlugins,
+    parent: 'karma',
+    pattern: /^karma-/u,
+  },
+  {
+    exclude: /^grunt-cli$/u,
+    fields: DEPENDENCY_FIELDS,
+    isActive: gruntfileLoadsAllTasks,
+    parent: 'load-grunt-tasks',
+    pattern: /^grunt-|^@[^/]+\/grunt-/u,
+  },
+  // Both load sharp for image optimization without the project naming it.
+  { fields: DEPENDENCY_FIELDS, parent: 'astro', pattern: /^sharp$/u },
+  { fields: DEPENDENCY_FIELDS, parent: 'next', pattern: /^sharp$/u },
+];
+
+function declaresIn(
+  manifest: unknown,
+  fields: readonly string[],
+  dependency: string,
+): boolean {
+  return (
+    isRecord(manifest) &&
+    fields.some((field) => {
+      // eslint-disable-next-line security/detect-object-injection -- field is a compile-time dependency field name
+      const declared = manifest[field];
+      return isRecord(declared) && Object.hasOwn(declared, dependency);
+    })
+  );
+}
+
+// The parent must be declared by the context's package: the plugin's own, or the
+// workspace root in the root's pass. The plugin's fields are its own package's.
+async function checkAutoLoadedPlugin(
+  dependency: string,
+  sourceFiles: string[],
+  context: DependencyContext,
+): Promise<string | undefined> {
+  const parentManifest: unknown = context.configs?.[FILE_PATTERNS.PACKAGE_JSON];
+  const loader = PLUGIN_LOADERS.find(
+    ({ exclude, parent, pattern }) =>
+      pattern.test(dependency) &&
+      exclude?.test(dependency) !== true &&
+      declaresIn(parentManifest, DEPENDENCY_FIELDS, parent),
+  );
+  if (loader === undefined) {
+    return undefined;
+  }
+  const directory =
+    context.manifestDirectories?.(dependency)[0] ?? context.projectRoot;
+  const file = path.join(directory, FILE_PATTERNS.PACKAGE_JSON);
+  const manifest: unknown = JSON.parse(await readFile(file, 'utf8'));
+  if (
+    !declaresIn(manifest, loader.fields, dependency) ||
+    (await loader.isActive?.(sourceFiles)) === false
+  ) {
+    return undefined;
+  }
+  return `${file} (${loader.parent} plugin:auto-loaded)`;
+}
+
 async function readEslintConfigs(
   sourceFiles: string[],
   context: DependencyContext,
@@ -1031,6 +1155,14 @@ async function checkFrameworkPluginConventions(
   sourceFiles: string[],
   context: DependencyContext,
 ): Promise<string[]> {
+  const autoLoaded = await checkAutoLoadedPlugin(
+    dependency,
+    sourceFiles,
+    context,
+  );
+  if (autoLoaded !== undefined) {
+    return [autoLoaded];
+  }
   for (const conv of PLUGIN_CONVENTIONS) {
     // eslint-disable-next-line no-await-in-loop -- sequential: early-exit on first match
     const result = await checkSinglePluginConvention(
@@ -1318,6 +1450,27 @@ async function checkIconSet(
   return file === undefined ? [] : [`${file} (icon)`];
 }
 
+// Nuxt runs vue-tsc for "nuxt typecheck" and for "typeCheck" in its config.
+async function checkNuxtTypeCheck(
+  context: DependencyContext,
+  sourceFiles: string[],
+): Promise<string[]> {
+  const inScripts = scriptsMatching(
+    /\bnux[it](?:\s|@\S*\s)\s*typecheck\b/u,
+    context,
+  );
+  if (inScripts.length > 0) {
+    return inScripts;
+  }
+  const file = await findFileContaining(
+    sourceFiles.filter((name) =>
+      path.basename(name).startsWith('nuxt.config.'),
+    ),
+    /\btypeCheck["']?\s*:\s*(?:true\b|["'`](?:build|dev)["'`])/u,
+  );
+  return file === undefined ? [] : [`${file} (nuxt typeCheck)`];
+}
+
 // Packages a build or release tool loads on its own
 async function checkImplicitUsage(
   dependency: string,
@@ -1332,6 +1485,9 @@ async function checkImplicitUsage(
   }
   if (dependency === '@astrojs/check') {
     return scriptsMatching(/\bastro\s+check\b/u, context);
+  }
+  if (dependency === 'vue-tsc') {
+    return checkNuxtTypeCheck(context, sourceFiles);
   }
   const iconSets = '@iconify-json/';
   if (dependency.startsWith(iconSets)) {

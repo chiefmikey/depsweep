@@ -52,7 +52,7 @@ npm run dev:run        # build + run
 - **Remote scan:** `depsweep owner/repo` (clones, installs, scans, cleans up — implicit --dry-run)
 - **JSON output:** `depsweep --json` or `depsweep owner/repo --json --output report.json`
 - **Quick check:** `depsweep --quick-check` (skip transitive dep size resolution for speed)
-- **CI scan:** Issue titled `depsweep: owner/repo` triggers scan-request.yml (maintainers only)
+- **CI scan:** Issue titled `depsweep: owner/repo` triggers scan-request.yml (maintainers only); `gh workflow run scan-request.yml -f repo=owner/repo` runs the same scan without an issue
 
 ## Environmental Impact Model
 

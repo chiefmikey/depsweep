@@ -3,15 +3,23 @@ name: Scan Request
 on:
   issues:
     types: [opened]
+  # A manual run reports in the job summary and the artifact, never on an issue
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Repository to scan (owner/repo)'
+        required: true
+        type: string
 
 jobs:
   scan:
     name: Scan Project
     # Maintainers only: a scan downloads and reads a repository somebody names
     if: >-
-      startsWith(github.event.issue.title, 'depsweep:') &&
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.issue.title, 'depsweep:') &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
-      github.event.issue.author_association)
+      github.event.issue.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -22,9 +30,8 @@ jobs:
       - name: Parse issue title
         id: parse
         env:
-          ISSUE_TITLE: ${{ github.event.issue.title }}
+          TITLE: ${{ github.event.issue.title || inputs.repo }}
         run: |
-          TITLE="$ISSUE_TITLE"
           # Extract owner/repo from "depsweep: owner/repo" or "depsweep:owner/repo"
           REPO=$(echo "$TITLE" | sed 's/^depsweep:\s*//' | tr -d '\n\r')
           OWNER=$(echo "$REPO" | cut -d'/' -f1)
@@ -59,8 +66,8 @@ jobs:
           echo "valid=true" >> $GITHUB_OUTPUT
 
       - name: Handle invalid input
-        if:
-          steps.parse.outputs.error || (steps.validate.outcome == 'success' &&
+        if: >-
+          github.event_name == 'issues' && (steps.parse.outputs.error ||
           steps.validate.outputs.error)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,7 +91,9 @@ jobs:
             --add-label "depsweep-error" 2>/dev/null || true
 
       - name: Add scanning label
-        if: steps.validate.outputs.valid == 'true'
+        if: >-
+          github.event_name == 'issues' && steps.validate.outputs.valid ==
+          'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -96,7 +105,9 @@ jobs:
             --add-label "depsweep-scan"
 
       - name: Post scanning comment
-        if: steps.validate.outputs.valid == 'true'
+        if: >-
+          github.event_name == 'issues' && steps.validate.outputs.valid ==
+          'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -153,9 +164,11 @@ jobs:
           if grep -q "dependency installation failed" scan-errors.log; then
             printf '\n> **Warning:** dependency installation failed, so these results may be incomplete.\n' >> report.md
           fi
+          cat report.md >> $GITHUB_STEP_SUMMARY
 
       - name: Post scan results
-        if: steps.scan.outputs.success == 'true'
+        if: >-
+          github.event_name == 'issues' && steps.scan.outputs.success == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -166,9 +179,6 @@ jobs:
           gh issue comment "$ISSUE_NUMBER" \
             --repo "$REPO" \
             --body-file report.md
-
-          # Add to job summary
-          cat report.md >> $GITHUB_STEP_SUMMARY
 
           # The Submit PR workflow changes the root package only, so list just
           # its unused dependencies. Names come from an untrusted repository:
@@ -208,7 +218,7 @@ jobs:
           retention-days: 90
 
       - name: Handle scan failure
-        if: steps.scan.outputs.error
+        if: github.event_name == 'issues' && steps.scan.outputs.error
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -237,7 +247,8 @@ jobs:
             --add-label "depsweep-error" 2>/dev/null || true
 
       - name: Close issue
-        if: steps.scan.outputs.success == 'true'
+        if: >-
+          github.event_name == 'issues' && steps.scan.outputs.success == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -250,3 +261,17 @@ jobs:
           gh issue close "$ISSUE_NUMBER" \
             --repo "$REPO" \
             --reason completed
+
+      - name: Fail a manual run without a report
+        if: >-
+          github.event_name == 'workflow_dispatch' && steps.scan.outputs.success
+          != 'true'
+        env:
+          ERROR: >-
+            ${{ steps.parse.outputs.error || steps.validate.outputs.error ||
+            steps.scan.outputs.error }}
+          SCAN_DETAILS: ${{ steps.scan.outputs.details }}
+        run: |
+          printf 'Scan failed: %s\n\n%s\n' "$ERROR" "$SCAN_DETAILS" >> $GITHUB_STEP_SUMMARY
+          echo "::error::$ERROR"
+          exit 1
